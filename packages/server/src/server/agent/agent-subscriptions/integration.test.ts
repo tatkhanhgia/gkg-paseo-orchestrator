@@ -1025,15 +1025,11 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
     await first.close();
 
     const resumed = deferred<void>();
-    const heardFromB: string[] = [];
     const second = await openIntegratedDaemon(home, {
       canSteer: false,
       waitForResume: () => resumed.promise,
       onTurnStart: (_agentId, turn) => {
         const parsed = parseAgentMessages(turn.prompt);
-        for (const { source, id } of parsed ?? []) {
-          if (source?.kind === "agent-notification" && source.agentId === b.id) heardFromB.push(id);
-        }
         if (parsed?.every((m) => m.source?.kind === "agent-notification")) {
           return "Ack after restart";
         }
@@ -1050,12 +1046,49 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
       await until(
         () =>
           second.manager.getAgentWaitingOn(a.id) === 0 &&
-          second.manager.getAgentWaitingOn(b.id) === 0 &&
-          heardFromB.length > 0,
+          second.manager.getAgentWaitingOn(b.id) === 0,
       );
-      // The daemon stopped before recording the notice as handed over; the queue still had it.
+    } finally {
+      resumed.resolve();
+      await second.close();
+    }
+  });
+
+  test("a restart before a queued notice was recorded hands it over once", async () => {
+    const home = await mkdtemp(join(tmpdir(), "subs-still-queued-"));
+    homes.push(home);
+    const first = await openIntegratedDaemon(home, { canSteer: false, manualTimers: true });
+    const parent = await first.createAgent("Parent");
+    const child = await first.createAgent("Child");
+    await first.sendHumanPrompt(parent.id, "Parent task", "queue");
+    await first.tickTimers();
+    await until(() => parent.session.turns.length === 1);
+    await first.subscribeAndPrompt(parent.id, child.id, "Ask child", "queue");
+    await first.tickTimers();
+    await until(() => child.session.turns.length === 1);
+    child.session.completeTurn("Child done");
+    await expect.poll(async () => (await first.delivery.list(parent.id)).items.length).toBe(1);
+    await first.close();
+
+    const resumed = deferred<void>();
+    const heard: string[] = [];
+    const second = await openIntegratedDaemon(home, {
+      canSteer: false,
+      // Only the parent's queue waits, so the restored watch sees the child first.
+      waitForResume: async (agentId) => {
+        if (agentId === parent.id) await resumed.promise;
+      },
+      onTurnStart: (_agentId, turn) => {
+        heard.push(...(parseAgentMessages(turn.prompt) ?? []).map(({ id }) => id));
+        return "Ack";
+      },
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      resumed.resolve();
+      await until(() => heard.length > 0);
       await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(heardFromB).toHaveLength(1);
+      expect(heard).toHaveLength(1);
     } finally {
       resumed.resolve();
       await second.close();
