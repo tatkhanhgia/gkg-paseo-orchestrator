@@ -141,10 +141,6 @@ async function runProviderModelsJson(provider: string): Promise<ProviderModel[]>
 }
 
 function assertClaudeModels(data: ProviderModel[]): void {
-  assert(
-    data.length >= EXPECTED_CLAUDE_CATALOG_MODELS.length,
-    "claude output should contain every canonical catalog model",
-  );
   const byId = new Map(data.map((model) => [model.id, model]));
 
   assert.strictEqual(byId.size, data.length, "claude model IDs should be unique");

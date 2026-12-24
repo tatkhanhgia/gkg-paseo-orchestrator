@@ -24,13 +24,13 @@ import {
   HttpExecutor,
 } from "builder-util-runtime";
 import { AppImageUpdater, AppUpdater } from "electron-updater";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { listPrunedNightlyReleases } from "../../../../scripts/nightly-release.mjs";
 import { configureAppUpdateFeed } from "./app-update-feed";
 import type { AppReleaseChannel } from "./app-update-types";
 
-const RELEASES_PATH = "/getpaseo/paseo/releases";
+const RELEASES_PATH = "/webplode/paseo-doctrine-downstream/releases";
 // GitHub's releases.atom lists this many of the newest releases and tags.
 const ATOM_FEED_SIZE = 10;
 
@@ -206,9 +206,10 @@ class HarnessUpdater extends AppUpdater {
       info: unknown;
       provider: { resolveFiles(info: unknown): { url: URL }[] };
     };
-  }): Promise<string[]> {
+  }): Promise<{ updateFile: string }> {
     const { info, provider } = downloadUpdateOptions.updateInfoAndProvider;
-    return provider.resolveFiles(info).map((file) => file.url.href);
+    const [file] = provider.resolveFiles(info);
+    return { updateFile: file.url.href };
   }
 
   quitAndInstall(): void {}
@@ -219,7 +220,11 @@ type Reader = (updater: HarnessUpdater) => void;
 /** The configuration Paseo shipped before Nightly, reading app-update.yml's GitHub feed. */
 function shippedReader(channel: "stable" | "beta"): Reader {
   return (updater) => {
-    updater.setFeedURL({ provider: "github", owner: "getpaseo", repo: "paseo" });
+    updater.setFeedURL({
+      provider: "github",
+      owner: "webplode",
+      repo: "paseo-doctrine-downstream",
+    });
     updater.allowPrerelease = channel === "beta";
     updater.channel = channel === "beta" ? "beta" : "latest";
     updater.allowDowngrade = false;
@@ -236,10 +241,13 @@ function currentReader(channel: AppReleaseChannel): Reader {
 let userDataPath = "";
 
 beforeAll(async () => {
+  // The fake releases carry x64 Linux assets; an arm64 host would ask for *-linux-arm64.yml.
+  vi.stubEnv("TEST_UPDATER_ARCH", "x64");
   userDataPath = await mkdtemp(path.join(os.tmpdir(), "paseo-update-feed-"));
 });
 
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await rm(userDataPath, { recursive: true, force: true });
 });
 
@@ -356,15 +364,15 @@ describe("updates across 30 pruned per-Nightly releases followed by a Stable", (
     const expectedByPlatform: [NodeJS.Platform, string][] = [
       [
         "darwin",
-        `https://github.com/getpaseo/paseo/releases/download/v${version}/Paseo-${version}-arm64.zip`,
+        `https://github.com/webplode/paseo-doctrine-downstream/releases/download/v${version}/Paseo-${version}-arm64.zip`,
       ],
       [
         "linux",
-        `https://github.com/getpaseo/paseo/releases/download/v${version}/Paseo-x86_64.AppImage`,
+        `https://github.com/webplode/paseo-doctrine-downstream/releases/download/v${version}/Paseo-x86_64.AppImage`,
       ],
       [
         "win32",
-        `https://github.com/getpaseo/paseo/releases/download/v${version}/Paseo-Setup-${version}.exe`,
+        `https://github.com/webplode/paseo-doctrine-downstream/releases/download/v${version}/Paseo-Setup-${version}.exe`,
       ],
     ];
 
@@ -386,7 +394,9 @@ describe("updates across 30 pruned per-Nightly releases followed by a Stable", (
 
     try {
       const { updater, configuredOptions } = await fixture.createUpdater();
-      expect(configuredOptions).toEqual([{ provider: "github", owner: "getpaseo", repo: "paseo" }]);
+      expect(configuredOptions).toEqual([
+        { provider: "github", owner: "webplode", repo: "paseo-doctrine-downstream" },
+      ]);
       const checkResult = await updater.checkForUpdates();
       expect(checkResult?.isUpdateAvailable).toBe(true);
       expect(checkResult?.updateInfo.version).toBe(version);
@@ -403,7 +413,9 @@ describe("updates across 30 pruned per-Nightly releases followed by a Stable", (
       fixture.setServedPayload(Buffer.from("tampered-nightly-appimage-binary-payload!"));
       const { updater: tamperUpdater, configuredOptions: tamperOptions } =
         await fixture.createUpdater();
-      expect(tamperOptions).toEqual([{ provider: "github", owner: "getpaseo", repo: "paseo" }]);
+      expect(tamperOptions).toEqual([
+        { provider: "github", owner: "webplode", repo: "paseo-doctrine-downstream" },
+      ]);
       const tamperCheck = await tamperUpdater.checkForUpdates();
       await expect(tamperUpdater.downloadUpdate(tamperCheck?.cancellationToken)).rejects.toThrow(
         /sha512 checksum mismatch/i,
@@ -484,7 +496,7 @@ async function startLoopbackNightlyFixture({
     const configPath = path.join(cacheDir, "app-update.yml");
     await writeFile(
       configPath,
-      "provider: github\nowner: getpaseo\nrepo: paseo\nupdaterCacheDirName: paseo-updater\n",
+      "provider: github\nowner: webplode\nrepo: paseo-doctrine-downstream\nupdaterCacheDirName: paseo-updater\n",
     );
     const updater = new AppImageUpdater(null, {
       version: "0.21.3",

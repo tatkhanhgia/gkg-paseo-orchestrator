@@ -1,6 +1,8 @@
 import type { AppReleaseChannel } from "./app-update-types.js";
 
-const REPOSITORY = { owner: "getpaseo", repo: "paseo" } as const;
+// The repository electron-builder.yml publishes to. Reading upstream here would replace an
+// installed fork build with an upstream one.
+const REPOSITORY = { owner: "webplode", repo: "paseo-doctrine-downstream" } as const;
 
 /**
  * Configures an electron-updater instance for `releaseChannel`.
