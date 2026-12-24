@@ -3963,6 +3963,84 @@ describe("Codex app-server provider", () => {
     }
   });
 
+  // The thread's saved provider decides the route only for an agent without a locked one.
+  test.each([
+    { agent: "a role agent", savedProvider: "paseo:codex-custom", roleBound: true },
+    { agent: "an agent without a role", savedProvider: "codex-custom", roleBound: false },
+  ])("resumes $agent on codex-custom", async ({ savedProvider, roleBound }) => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), "codex-resume-provider-"));
+    const credentialFile = path.join(tempDir, "codex-custom.json");
+    writeFileSync(credentialFile, JSON.stringify({ OPENAI_API_KEY: "sk-private" }), {
+      mode: 0o600,
+    });
+    let resumeParams: unknown;
+    const appServer = createFakeCodexAppServer({
+      "thread/loaded/list": () => ({ data: [] }),
+      "thread/resume": (params) => {
+        resumeParams = params;
+        return { thread: { id: "archived-thread-id" } };
+      },
+      "thread/read": () => ({ thread: { turns: [], modelProvider: savedProvider } }),
+      "mcpServerStatus/list": () => ({
+        data: [
+          {
+            name: "paseo",
+            authStatus: "notRequired",
+            resourceTemplates: [],
+            resources: [],
+            tools: { beads_status: {}, beads_get: {} },
+          },
+        ],
+        nextCursor: null,
+      }),
+    });
+    const provider = createProviderWithFakeAppServer(appServer, {
+      customProvider: { id: "codex-custom", label: "Custom Codex", extends: "codex" },
+      runtimeSettings: {
+        env: {
+          OPENAI_BASE_URL: "https://custom.example.invalid",
+          PASEO_PROVIDER_CREDENTIAL_FILE: credentialFile,
+        },
+      },
+    });
+    const roleLaunch: Partial<AgentLaunchContext> = {
+      roleBinding: { roleId: "peer", instructions: "Bound Peer instructions" },
+      providerLaunchBinding: {
+        providerId: "codex-custom",
+        providerFamily: "codex",
+        model: "gpt-5.4",
+        credentialConfigured: true,
+        routeKind: "openai-compatible",
+        modelProviderId: "codex-custom",
+        authMethod: "credential-command",
+        baseUrl: "https://custom.example.invalid/v1",
+        credentialRef: "codex-custom",
+        credentialFile,
+      },
+    };
+
+    const session = await provider.resumeSession(
+      archivedThreadHandle(),
+      withRuntimePaseoMcpServer({
+        config: createConfig(),
+        mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+        mcpAuthToken: "test-token",
+      }),
+      { agentId: "agent-route", ...(roleBound ? roleLaunch : {}) },
+    );
+
+    try {
+      expect(resumeParams).toMatchObject({
+        modelProvider: "codex-custom",
+        config: { model_provider: "codex-custom" },
+      });
+      appServer.assertNoErrors();
+    } finally {
+      await session.close();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   test("defers runtime config during history load and applies it on the first interactive use", async () => {
     const threadRequests: Array<{ method: string; params: unknown }> = [];
     // Each resume spawns its own app-server process; both answer the same archived thread.
