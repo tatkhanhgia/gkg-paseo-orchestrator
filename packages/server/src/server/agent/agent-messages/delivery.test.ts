@@ -256,6 +256,42 @@ test("dispatch failures hold queued batches instead of discarding them and recov
   await delivery.close();
 });
 
+test("a prompt that arrives while a failed batch is screened again is not held with it", async () => {
+  const clock = createClock();
+  const sent: string[][] = [];
+  let failed = false;
+  let prompted = false;
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    // "gone" loses its authority with the failed dispatch, and a person writes during that screen.
+    screenNotification: async ({ messageId, text }) => {
+      if (failed && !prompted) {
+        prompted = true;
+        await delivery.enqueue({ recipientId: "parent", messageId: "person", text: "Carry on" });
+      }
+      return failed && messageId === "gone" ? null : text;
+    },
+    dispatch: async (request) => {
+      if (!failed) {
+        failed = true;
+        throw new Error("provider rejected");
+      }
+      sent.push([...request.messageIds]);
+      return "steered";
+    },
+    onError: () => {},
+  });
+  const source = { kind: "agent-notification" as const, agentId: "child", event: "finished" };
+  await delivery.enqueue({ recipientId: "parent", messageId: "gone", source, text: "Gone" });
+  await delivery.enqueue({ recipientId: "parent", messageId: "kept", source, text: "Kept" });
+  clock.advance(2000);
+
+  await vi.waitFor(() => expect(sent).toEqual([["kept", "person"]]));
+  expect(await delivery.list("parent")).toEqual({ held: false, items: [] });
+  await delivery.close();
+});
+
 test("canceling a completion wait leaves queued delivery intact", async () => {
   const clock = createClock();
   const delivery = createAgentMessageDelivery({

@@ -969,13 +969,15 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     // Transient timeouts, non-fatal RPC failures, and rejected turn starts stay queued
     // and hold until the next user prompt instead of dropping batches.
     await handBack(recipientId, messages);
+    const inbox = inboxes.get(recipientId);
+    const held = inbox?.messages.filter(isQueued) ?? [];
+    if (inbox) hold(recipientId, inbox);
     // The recipient may have lost its authority since the screen. It gets no further prompt to
-    // release a hold, so what may no longer reach it leaves now.
-    for (const message of [...(inboxes.get(recipientId)?.messages ?? [])].filter(isQueued)) {
+    // release a hold, so what may no longer reach it leaves now. Hold first: a prompt arriving
+    // while this screens must not be held with the rest.
+    for (const message of held) {
       await screen(message).catch((screenError) => report(screenError, recipientId, [message.id]));
     }
-    const inbox = inboxes.get(recipientId);
-    if (inbox) hold(recipientId, inbox);
     report(error, recipientId, request.messageIds);
     return "done";
   }
