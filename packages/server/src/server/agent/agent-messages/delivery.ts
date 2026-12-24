@@ -26,6 +26,8 @@ interface Message {
   activeTurnBehavior?: AgentMessageBehavior;
   /** Throws once the sender may no longer send this; asked again before it is handed over. */
   authorize?: () => void;
+  /** The message ended and the provider never took it: withdrawn, refused, or failed first. */
+  onUndelivered?: () => void;
   beforeDispatch?: () => void;
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
 }
@@ -288,8 +290,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     for (const message of messages) if (message.state === "claimed") message.state = "queued";
   }
 
-  function fail(message: Admitted, error: unknown): void {
+  /** A claimed message was admitted, so the provider may have it even though the dispatch failed. */
+  function fail(message: Admitted, error: unknown, taken = message.state === "claimed"): void {
     settle(message, "rejected");
+    if (!taken) message.onUndelivered?.();
     message.reject(error);
   }
 
@@ -300,7 +304,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       message.authorize?.();
       return true;
     } catch (error) {
-      fail(message, error);
+      // A refusal stops the handover even after an earlier admission claimed the message.
+      fail(message, error, false);
       dependencies.onError(
         error,
         requestFor(message.recipientId, [message], true, () => false),
@@ -587,6 +592,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       );
       for (const message of withdrawn) {
         settle(message, "withdrawn");
+        message.onUndelivered?.();
         message.reject(new DOMException("Agent message withdrawn", "AbortError"));
       }
       // Without the message that reopened it after a Stop, the queue is held again.

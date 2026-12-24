@@ -5135,6 +5135,8 @@ function createToolCatalog(
               // Arm at dispatch, not at admission: a queued message must not report the
               // turn that was already running when it was sent.
               beforeDispatch: armFinishWatch,
+              // A failure after the provider took the prompt keeps the watch: the run may exist.
+              onUndelivered: dropFinishWatch,
               onDispatch: (disposition) => {
                 if (disposition === "out_of_band") dropFinishWatch();
               },
@@ -5144,7 +5146,6 @@ function createToolCatalog(
             throw error;
           }
         })();
-        void receipt.dispatched.catch(dropFinishWatch);
         return {
           content: [],
           structuredContent: ensureValidJson({

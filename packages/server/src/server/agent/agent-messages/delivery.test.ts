@@ -1070,6 +1070,7 @@ function createRecipient(
       messageId = `m${next++}`,
       agentId = "sender",
       authorize?: () => void,
+      onUndelivered?: () => void,
     ) {
       return delivery.enqueue({
         recipientId: "recipient",
@@ -1078,6 +1079,7 @@ function createRecipient(
         prompt: messageId,
         activeTurnBehavior,
         authorize,
+        onUndelivered,
       }).messageId;
     },
     /** The manager waits, as it does for a turn that is still starting, before it admits a prompt. */
@@ -1990,7 +1992,8 @@ test("authority lost while a batch waits for admission still keeps that message 
   const recipient = createRecipient({ running: false, onError: (error) => errors.push(error) });
   const sender = revocableSender();
   const admission = recipient.holdAdmission();
-  recipient.send("queue", "refused", "lead", sender.authorize);
+  let undelivered = 0;
+  recipient.send("queue", "refused", "lead", sender.authorize, () => undelivered++);
   recipient.send("queue", "kept");
   await recipient.tick();
 
@@ -1999,6 +2002,7 @@ test("authority lost while a batch waits for admission still keeps that message 
 
   expect(recipient.received).toEqual(["kept"]);
   expect(errors).toEqual([sender.refusal]);
+  expect(undelivered).toBe(1);
   await recipient.delivery.close();
 });
 
@@ -2030,5 +2034,29 @@ test("a command from a sender without authority is not offered beside the turn",
   await recipient.tick();
 
   expect(offered).toEqual([]);
+  await recipient.delivery.close();
+});
+
+test("only a message the provider never took is reported undelivered", async () => {
+  const recipient = createRecipient({ running: false, onError: () => {} });
+  const undelivered: string[] = [];
+  const send = (id: string, agentId: string) =>
+    recipient.send("queue", id, agentId, undefined, () => undelivered.push(id));
+  const answer = recipient.holdProviderAnswer();
+  send("taken", "sender");
+  await recipient.tick();
+  await answer.refuse(new Error("Connection lost"));
+
+  const admission = recipient.holdAdmission();
+  send("withdrawn", "leaving");
+  await recipient.tick();
+  recipient.delivery.withdrawPending(
+    "recipient",
+    (source) => source.kind === "agent-message" && source.agentId === "leaving",
+  );
+  await admission.release();
+
+  expect(recipient.received).toEqual(["taken"]);
+  expect(undelivered).toEqual(["withdrawn"]);
   await recipient.delivery.close();
 });

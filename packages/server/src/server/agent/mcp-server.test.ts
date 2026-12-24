@@ -5892,6 +5892,51 @@ describe("send_agent_prompt MCP tool", () => {
     },
   );
 
+  it("keeps the finish watch when a queued message fails after the provider got it", async () => {
+    const workdir = await mkdtemp(join(tmpdir(), "mcp-send-failed-start-"));
+    const storage = new AgentStorage(join(workdir, "agents"), logger);
+    const client = new HeldTurnAgentClient("codex", true);
+    const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+    try {
+      const config = { provider: "codex", cwd: existingCwd } as const;
+      const parent = await manager.createAgent(config, undefined, { workspaceId: "wks_parent" });
+      const child = await manager.createAgent(config, undefined, {
+        workspaceId: "wks_parent",
+        labels: { [PARENT_AGENT_ID_LABEL]: parent.id },
+      });
+      const server = await createAgentMcpServer({
+        agentManager: manager,
+        agentStorage: storage,
+        callerAgentId: parent.id,
+        providerSnapshotManager: createOpenCodeManager().manager,
+        logger,
+      });
+      const session = client.sessions[1]!;
+      session.rejectNextTurnStart(new Error("Connection lost"));
+
+      const send = (prompt: string, notifyOnFinish: boolean) =>
+        invokeToolWithParsedInput(registeredTool(server, "send_agent_prompt"), {
+          agentId: child.id,
+          prompt,
+          notifyOnFinish,
+          background: true,
+        });
+
+      await expect(send("New message", true)).rejects.toThrow("Connection lost");
+
+      // The provider got the prompt, so the durable watch stays and reports the next run.
+      await send("Carry on", false);
+      session.finishTurn();
+      expect(session.prompts).toHaveLength(2);
+      await vi.waitFor(() => expect(client.sessions[0]!.prompts).toHaveLength(1), {
+        timeout: 5000,
+      });
+      expect(client.sessions[0]!.prompts[0]).toMatch(finishedNotice(child.id));
+    } finally {
+      await removeAgentStateDir(manager, storage, workdir);
+    }
+  });
+
   it.each([
     { released: true, delivered: ["From the bystander"] },
     { released: false, delivered: ["From the old Lead", "From the bystander"] },
