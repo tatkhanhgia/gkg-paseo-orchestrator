@@ -206,8 +206,9 @@ export function stripInternalTrustedSembleMcpServer(
   const remainingPreapprovals = (next.toolPolicy?.preapproved ?? []).filter(
     (grant) => grant.kind !== "mcp" || grant.server !== TRUSTED_SEMBLE_MCP_SERVER_NAME,
   );
-  if (remainingPreapprovals.length > 0) {
-    next.toolPolicy = { preapproved: remainingPreapprovals };
+  // A deny-by-default policy still binds the agent once our grants are gone.
+  if (remainingPreapprovals.length > 0 || next.toolPolicy?.unmatched === "deny") {
+    next.toolPolicy = { ...next.toolPolicy, preapproved: remainingPreapprovals };
   } else {
     delete next.toolPolicy;
   }
@@ -261,7 +262,12 @@ export function withRuntimePaseoMcpServer(params: {
   return {
     ...storedConfig,
     ...(paseoPreapprovals.length > 0
-      ? { toolPolicy: { preapproved: [...existingPreapprovals, ...paseoPreapprovals] } }
+      ? {
+          toolPolicy: {
+            ...storedConfig.toolPolicy,
+            preapproved: [...existingPreapprovals, ...paseoPreapprovals],
+          },
+        }
       : {}),
     mcpServers: {
       [PASEO_MCP_SERVER_NAME]: runtimeServer,
@@ -342,7 +348,10 @@ export function withRuntimeTrustedSembleMcpServer(params: {
 
   return {
     ...storedConfig,
-    toolPolicy: { preapproved: [...existingPreapprovals, ...semblePreapprovals] },
+    toolPolicy: {
+      ...storedConfig.toolPolicy,
+      preapproved: [...existingPreapprovals, ...semblePreapprovals],
+    },
     mcpServers: {
       [TRUSTED_SEMBLE_MCP_SERVER_NAME]: runtimeServer,
       ...storedConfig.mcpServers,

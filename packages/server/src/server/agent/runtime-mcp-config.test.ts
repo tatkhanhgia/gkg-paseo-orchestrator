@@ -194,6 +194,31 @@ describe("withRuntimeTrustedSembleMcpServer", () => {
     ]);
   });
 
+  test("keeps a deny-by-default policy through runtime server injection and removal", () => {
+    const denyByDefault = { unmatched: "deny", denyMessage: "Nobody answers here." } as const;
+    const withSemble = withRuntimeTrustedSembleMcpServer({
+      config: { ...BASE_CONFIG, toolPolicy: { preapproved: [], ...denyByDefault } },
+      agentId: "agent-1",
+      runtime,
+      roleBound: true,
+      supportsMcpServers: true,
+      supportsExactMcpPreapproval: true,
+    });
+    const withPaseo = withRuntimePaseoMcpServer({
+      config: withSemble,
+      mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
+      mcpAuthToken: null,
+      preapprovedTools: ["list_agents"],
+    });
+
+    expect(withSemble.toolPolicy).toMatchObject(denyByDefault);
+    expect(withPaseo.toolPolicy).toMatchObject(denyByDefault);
+    expect(stripInternalTrustedSembleMcpServer(withSemble).toolPolicy).toEqual({
+      preapproved: [],
+      ...denyByDefault,
+    });
+  });
+
   test("does not inject without a role binding and rejects reserved-name collisions", () => {
     expect(
       withRuntimeTrustedSembleMcpServer({
