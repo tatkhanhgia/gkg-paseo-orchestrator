@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
 import { startDaemonInstance, resolvePaseoHome } from "@getpaseo/server/daemon-control";
+import { sourceLoaderExecArgv } from "@getpaseo/server/source-loader";
 const require = createRequire(import.meta.url);
 function resolveServerRunnerFromDir(currentDir: string): string | null {
   const packageJsonPath = path.join(currentDir, "package.json");
@@ -81,7 +82,7 @@ export async function launchLocalDaemon(options: {
     return await startDaemonInstance({
       home: resolvePaseoHome({ PASEO_HOME: options.home }),
       command: process.execPath,
-      args: [...(entry.endsWith(".ts") ? ["--import", "tsx"] : []), entry],
+      args: [...sourceLoaderExecArgv(entry), entry],
       env: withUserExecutableDirs(process.env),
       mode: options.foreground ? "deployment" : "managed",
       foreground: options.foreground,

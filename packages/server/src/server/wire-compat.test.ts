@@ -3,6 +3,7 @@ import { createAgentMessageDeliveryStub } from "./test-utils/session-stubs.js";
 import {
   createMessageReceiptsStub,
   createTestCreationService,
+  createTestProjectConfigResources,
 } from "./test-utils/session-stubs.js";
 import pino from "pino";
 import { z } from "zod";
@@ -17,12 +18,14 @@ import {
   type SessionOutboundMessage,
 } from "@getpaseo/protocol/messages";
 import { Session, type SessionOptions } from "./session.js";
+import { ProjectIconStore } from "../utils/project-custom-icon.js";
 import { WorkspaceSetupObservation } from "./workspace-setup-observation.js";
 import { OWNER_PERMISSIONS } from "./authorization/index.js";
 import { DirectorySyncService } from "./directory-sync/index.js";
 import { createProviderSnapshotManagerStub } from "./test-utils/session-stubs.js";
 import type { AgentTimelineRow } from "./agent/agent-manager.js";
 import type { StoredAgentRecord } from "./agent/agent-storage.js";
+import type { AgentMetric, AgentUsage } from "@getpaseo/protocol/agent-types";
 import { AgentTimeline } from "./agent/timeline/index.js";
 import type { AgentTimelineFetchOptions } from "./agent/agent-timeline-store-types.js";
 import { handleCreatePaseoWorktreeRequest } from "./worktree-session.js";
@@ -62,6 +65,9 @@ interface SessionInternals {
 
 class InMemoryAgentManager {
   private readonly timeline = new AgentTimeline();
+  usage: AgentUsage | undefined;
+  sessionMetrics: AgentMetric[] | undefined;
+  beforeTimelineRead: (() => Promise<void>) | undefined;
 
   constructor(
     rows: AgentTimelineRow[],
@@ -114,7 +120,8 @@ class InMemoryAgentManager {
       inFlightPermissionResponses: new Set(),
       pendingTurnClaim: null,
       persistence: null,
-      lastUsage: undefined,
+      lastUsage: this.usage,
+      sessionMetrics: this.sessionMetrics,
       lastError: undefined,
       attention: { requiresAttention: false, attentionReason: null, attentionTimestamp: null },
       foregroundTurnWaiters: new Set(),
@@ -134,7 +141,12 @@ class InMemoryAgentManager {
     return 0;
   }
 
-  fetchTimeline(_agentId: string, options?: AgentTimelineFetchOptions) {
+  getAgentLocalWaitingOn() {
+    return 0;
+  }
+
+  async fetchTimeline(_agentId: string, options?: AgentTimelineFetchOptions) {
+    await this.beforeTimelineRead?.();
     return this.timeline.fetch({ agentId: "agent-1" }, options);
   }
 
@@ -163,6 +175,10 @@ class InMemoryAgentManager {
 
 class EmptyAgentStorage {
   constructor(private readonly record: StoredAgentRecord | null = null) {}
+
+  onRecordChange() {
+    return () => {};
+  }
 
   async listActive() {
     return this.record ? [this.record] : [];
@@ -240,6 +256,7 @@ class InMemoryWorktreeWorkflow {
 
 function createSessionForWireCompatTest(options?: {
   clientCapabilities?: Record<string, unknown> | null;
+  agentManager?: InMemoryAgentManager;
   directorySync?: DirectorySyncService;
   messages?: SessionOutboundMessage[];
   onMessageToSource?: SessionOptions["onMessageToSource"];
@@ -284,6 +301,7 @@ function createSessionForWireCompatTest(options?: {
     messageReceipts: createMessageReceiptsStub(),
     agentMessages: createAgentMessageDeliveryStub(),
     creationService: createTestCreationService(),
+    ...createTestProjectConfigResources(),
     clientId: "wire-compat-client",
     permissions: OWNER_PERMISSIONS,
     clientCapabilities: options?.clientCapabilities ?? null,
@@ -293,10 +311,12 @@ function createSessionForWireCompatTest(options?: {
     downloadTokenStore: {} as SessionOptions["downloadTokenStore"],
     pushNotifications: {} as SessionOptions["pushNotifications"],
     paseoHome: "/tmp/paseo-home",
-    agentManager: new InMemoryAgentManager(
-      options?.rows ?? rows,
-      options?.historicalPolicyOnly !== true,
-    ) as unknown as SessionOptions["agentManager"],
+    projectIconStore: new ProjectIconStore({ paseoHome: "/tmp/paseo-home" }),
+    agentManager: (options?.agentManager ??
+      new InMemoryAgentManager(
+        options?.rows ?? rows,
+        options?.historicalPolicyOnly !== true,
+      )) as unknown as SessionOptions["agentManager"],
     agentStorage: new EmptyAgentStorage(
       historicalRecord,
     ) as unknown as SessionOptions["agentStorage"],
@@ -390,6 +410,53 @@ async function emitTimelineResponse(options?: {
   }
   return response;
 }
+
+test("timeline replies carry the latest usage even when it changes during the timeline read", async () => {
+  const agentManager = new InMemoryAgentManager([]);
+  agentManager.usage = {
+    contextWindowUsedTokens: 180_000,
+    contextWindowMaxTokens: 200_000,
+    totalCostUsd: 0.25,
+  };
+  agentManager.sessionMetrics = [{ label: "Context", value: "90%" }];
+  const freshUsage = {
+    contextWindowUsedTokens: 45_000,
+    contextWindowMaxTokens: 1_000_000,
+    totalCostUsd: 0.3,
+  };
+  const freshMetrics = [{ label: "Context", value: "4.5%" }];
+  agentManager.beforeTimelineRead = async () => {
+    // Usage can advance (or compact) without changing the agent's general updatedAt.
+    agentManager.usage = freshUsage;
+    agentManager.sessionMetrics = freshMetrics;
+  };
+  const messages: SessionOutboundMessage[] = [];
+  const session = createSessionForWireCompatTest({ agentManager, messages });
+  try {
+    await session.handleMessage({
+      type: "fetch_agent_timeline_request",
+      requestId: "latest-usage",
+      agentId: "agent-1",
+      direction: "tail",
+    });
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        type: "fetch_agent_timeline_response",
+        payload: expect.objectContaining({
+          requestId: "latest-usage",
+          error: null,
+          agent: expect.objectContaining({
+            updatedAt: "2026-05-02T00:00:00.000Z",
+            lastUsage: freshUsage,
+            sessionMetrics: freshMetrics,
+          }),
+        }),
+      }),
+    );
+  } finally {
+    await session.cleanup();
+  }
+});
 
 test("oversized timeline replies return a correlated error to the requesting source", async () => {
   const source = {};

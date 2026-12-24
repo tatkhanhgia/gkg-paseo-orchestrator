@@ -110,6 +110,8 @@ export type { AgentProviderDefinition };
 export { AGENT_PROVIDER_DEFINITIONS, getAgentProviderDefinition };
 
 export interface ProviderDefinition extends AgentProviderDefinition {
+  /** Allows ownership checks even when the profile has no active client. */
+  nativeSessionStoreKey?: AgentClient["nativeSessionStoreKey"];
   /** Effective inputs after overrides and inheritance; plugin registrations are owned separately. */
   configuration: Omit<ResolvedProvider, "createBaseClient" | "contract"> | null;
   iconSvg?: string;
@@ -534,7 +536,11 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     get steerActiveTurn() {
       return inner.steerActiveTurn?.bind(inner);
     },
-    subscribe: (callback) => inner.subscribe((event) => callback(mapStreamEvent(provider, event))),
+    subscribe: (callback, options) =>
+      inner.subscribe(
+        (event, delivery) => callback(mapStreamEvent(provider, event), delivery),
+        options,
+      ),
     async *streamHistory() {
       for await (const event of inner.streamHistory()) {
         yield mapStreamEvent(provider, event);
@@ -614,6 +620,7 @@ function wrapClientProvider(
     get capabilities() {
       return inner.capabilities;
     },
+    nativeSessionStoreKey: inner.nativeSessionStoreKey?.bind(inner),
     catalogRefresh: inner.catalogRefresh,
     supportsLaunchWrap,
     createSession: async (config, launchContext, options) =>
@@ -867,6 +874,7 @@ function createRegistryEntry(
   const { createBaseClient: _createBaseClient, contract: _contract, ...configuration } = resolved;
   return {
     ...resolved.definition,
+    nativeSessionStoreKey: modelClient.nativeSessionStoreKey,
     catalogRefresh:
       resolved.definition.catalogRefresh ?? modelClient.catalogRefresh ?? "background",
     configuration,
@@ -909,6 +917,14 @@ function createResolvedProviderClient(
   );
 }
 
+// Upstream adapters shipped as bundled plugins. Like the unsupported built-ins, they stay off
+// even when config enables them.
+const UNSUPPORTED_BUNDLED_PLUGIN_PROVIDERS: ReadonlySet<string> = new Set(["mistral-vibe"]);
+
+function bundledPluginSupportVerdict(provider: string): false | undefined {
+  return UNSUPPORTED_BUNDLED_PLUGIN_PROVIDERS.has(provider) ? false : undefined;
+}
+
 function resolveProviderEnabled(input: {
   providerId: string;
   override?: ProviderOverride;
@@ -930,7 +946,7 @@ interface RegisteredProvider {
   contract: ProviderContract;
   runtimeSettings?: ProviderRuntimeSettings;
   override?: ProviderOverride;
-  /** Built-in providers pass the product support policy; plugin registrations omit it. */
+  /** The product support policy's verdict. Undefined leaves it to config and the definition. */
   enabled?: boolean;
 }
 
@@ -1128,6 +1144,7 @@ export function buildProviderRegistry(
       resolveRegisteredProvider({
         definition,
         override,
+        enabled: bundledPluginSupportVerdict(provider),
         runtimeSettings: runtimeSettings?.[provider],
         createClient: definition.createClient,
         contract: {

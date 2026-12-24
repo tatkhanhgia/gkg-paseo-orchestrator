@@ -32,10 +32,12 @@ test("recovery saves intent before normalization, clears before dispatch, and re
       );
     }
     const dispatched: string[] = [];
+    const told: string[] = [];
     const recovery = createRestartRecovery({
       storage,
       settings: () => ({ enabled: true, prompt: "Continue verbatim.\n" }),
       eligible: async () => true,
+      interrupted: async (id) => void told.push(id),
       dispatch: async (id, prompt) => {
         expect((await storage.get(id))?.resumeOnStartup).toBe(false);
         if (id === "broken") throw new Error("unavailable");
@@ -53,6 +55,9 @@ test("recovery saves intent before normalization, clears before dispatch, and re
     await recovery.waitForResume("working", running);
     await recovery.waitForResume("idle", running);
     expect(dispatched).toEqual(["workingContinue verbatim.\n"]);
+    // A resume that failed leaves a turn nobody will finish; a resumed one does not.
+    await recovery.reportInterrupted();
+    await expect.poll(() => told, { timeout: 10_000 }).toEqual(["broken"]);
     const stopped = new AbortController();
     stopped.abort();
     await expect(recovery.waitForResume("stuck", stopped.signal)).rejects.toBeDefined();
@@ -102,6 +107,61 @@ test("opt-out consumes pending recovery and excludes archived, private, owned an
     recovery.resumePending();
     expect(dispatched).toEqual([]);
     expect((await storage.listAll()).every((record) => !record.resumeOnStartup)).toBe(true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("startup recovery rewrites only records whose recovery state changes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "restart-recovery-"));
+  try {
+    const storage = new AgentStorage(root, createTestLogger());
+    for (const extra of [
+      { id: "running", lastStatus: "running" },
+      { id: "initializing", lastStatus: "initializing" },
+      { id: "pending-closed", lastStatus: "closed", resumeOnStartup: true },
+      { id: "stale-intent", lastStatus: "closed", resumeOnStartup: true, archivedAt: "today" },
+      { id: "idle", lastStatus: "idle" },
+      { id: "closed", lastStatus: "closed", resumeOnStartup: false },
+      { id: "archived", lastStatus: "closed", archivedAt: "today" },
+    ]) {
+      await storage.upsert(
+        parseStoredAgentRecord({
+          provider: "codex",
+          cwd: root,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          ...extra,
+        }),
+      );
+    }
+    const written: string[] = [];
+    storage.onRecordChange((change) => {
+      if (change.next) written.push(change.next.id);
+    });
+    const dispatched: string[] = [];
+    const recovery = createRestartRecovery({
+      storage,
+      settings: () => ({ enabled: true, prompt: "Resume working." }),
+      eligible: async () => true,
+      dispatch: async (id) => {
+        dispatched.push(id);
+      },
+      report: () => {},
+    });
+    await recovery.prepareStartup();
+    expect(written.sort()).toEqual(["initializing", "running", "stale-intent"]);
+    expect((await storage.get("running"))?.lastStatus).toBe("closed");
+    expect((await storage.get("running"))?.resumeOnStartup).toBe(true);
+    expect((await storage.get("initializing"))?.lastStatus).toBe("closed");
+    expect((await storage.get("pending-closed"))?.resumeOnStartup).toBe(true);
+    expect((await storage.get("stale-intent"))?.resumeOnStartup).toBe(false);
+    recovery.resumePending();
+    const signal = new AbortController().signal;
+    await recovery.waitForResume("pending-closed", signal);
+    await recovery.waitForResume("running", signal);
+    expect(dispatched.sort()).toEqual(["pending-closed", "running"]);
+    expect((await storage.get("pending-closed"))?.resumeOnStartup).toBe(false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

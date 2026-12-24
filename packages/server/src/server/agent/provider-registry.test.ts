@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import type {
   AgentClient,
@@ -724,6 +725,28 @@ test("unsupported built-ins remain disabled even when legacy config enables them
 
   expect(registry.omp.enabled).toBe(false);
 });
+
+test.each([{}, { "mistral-vibe": { enabled: true } }])(
+  "the bundled Mistral Vibe adapter stays disabled with overrides %j",
+  (providerOverrides) => {
+    const registry = buildProviderRegistry(logger, {
+      providerOverrides,
+      pluginProviders: {
+        "mistral-vibe": {
+          id: "mistral-vibe",
+          label: "Mistral Vibe",
+          description: "Bundled plugin adapter",
+          defaultModeId: null,
+          modes: [],
+          supportsLaunchWrap: false,
+          createClient: () => createTestAgentClients().codex!,
+        },
+      },
+    });
+
+    expect(registry["mistral-vibe"]?.enabled).toBe(false);
+  },
+);
 
 test("Pi is a supported built-in and honors the enabled override", () => {
   // Pi ships with enabledByDefault: false, so with no override it stays disabled.

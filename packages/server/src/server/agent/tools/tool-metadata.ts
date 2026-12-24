@@ -9,6 +9,8 @@ export interface PaseoToolMetadata {
   readonly group: PaseoToolGroup;
   readonly scope: PaseoToolScope;
   readonly permission: DaemonPermission;
+  /** Role coordination that agents and the local owner use, never a permission-limited client. */
+  readonly roleCoordination?: true;
 }
 
 const BUILTIN_TOOL_GROUP_SET: ReadonlySet<string> = new Set(BUILTIN_TOOL_GROUPS);
@@ -63,6 +65,13 @@ export const BUILTIN_TOOL_METADATA = {
   update_workspace: { group: "orchestration", scope: "both", permission: "workspace.manage" },
   create_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
   send_agent_prompt: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  subscribe_agent: { group: "orchestration", scope: "agent", permission: "workspace.read" },
+  unsubscribe_agent: { group: "orchestration", scope: "agent", permission: "workspace.read" },
+  list_agent_subscriptions: {
+    group: "orchestration",
+    scope: "agent",
+    permission: "workspace.read",
+  },
   get_agent_status: { group: "orchestration", scope: "both", permission: "workspace.read" },
   get_agent_activity: { group: "orchestration", scope: "both", permission: "workspace.read" },
   list_agents: { group: "orchestration", scope: "both", permission: "workspace.read" },
@@ -124,11 +133,36 @@ export const BUILTIN_TOOL_METADATA = {
   start_council: { group: "orchestration", scope: "both", permission: "workspace.write" },
   record_council_seat: { group: "orchestration", scope: "both", permission: "workspace.write" },
   post_room: { group: "orchestration", scope: "both", permission: "workspace.write" },
-  prepare_lead_handoff: { group: "orchestration", scope: "both", permission: "workspace.write" },
-  transition_lead_handoff: { group: "orchestration", scope: "both", permission: "workspace.write" },
-  ask_attention_question: { group: "orchestration", scope: "both", permission: "workspace.write" },
-  signal_agent: { group: "orchestration", scope: "both", permission: "workspace.write" },
-  resolve_agent_signal: { group: "orchestration", scope: "both", permission: "workspace.write" },
+  prepare_lead_handoff: {
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.write",
+    roleCoordination: true,
+  },
+  transition_lead_handoff: {
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.write",
+    roleCoordination: true,
+  },
+  ask_attention_question: {
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.write",
+    roleCoordination: true,
+  },
+  signal_agent: {
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.write",
+    roleCoordination: true,
+  },
+  resolve_agent_signal: {
+    group: "orchestration",
+    scope: "both",
+    permission: "workspace.write",
+    roleCoordination: true,
+  },
   beads_create: { group: "orchestration", scope: "both", permission: "workspace.write" },
   beads_claim: { group: "orchestration", scope: "both", permission: "workspace.write" },
   beads_update: { group: "orchestration", scope: "both", permission: "workspace.write" },

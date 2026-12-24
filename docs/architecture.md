@@ -55,7 +55,7 @@ The heart of Paseo. A Node.js process that:
 - Streams agent output in real time via a timeline model
 - Provides agent-to-agent tools through a transport-neutral tool catalog, with MCP as one adapter
 - Optionally connects outbound to a relay for remote access
-- Optionally serves the browser web client from the same HTTP server (self-hosting guide: [public-docs/web-ui.md](../public-docs/web-ui.md))
+- Optionally serves the browser web client from the same HTTP server (self-hosting guide: [public-docs/server/web-ui.md](../public-docs/server/web-ui.md))
 - Owns the bundled Beads Central sidecar lifecycle; daemon/WebUI vẫn chạy ở trạng thái degraded khi
   Central unavailable, còn mọi Beads-dependent mutation/workflow fail closed tại owning service
 
@@ -102,6 +102,7 @@ workspace for a directory clears it. The store lives in memory and resets on dae
 | `server/agent/agent-storage.ts` | File-backed JSON persistence at `$PASEO_HOME/agents/`                                               |
 | `server/agent/tools/`           | Transport-neutral catalog for workspaces, agents, permissions, and automation                       |
 | `server/agent/mcp-server.ts`    | Thin MCP adapter that registers the Paseo tool catalog with the MCP SDK                             |
+| `server/mcp-server/`            | MCP Server for outside clients: `/mcp`, ephemeral tunnel isolation, tokens ([docs](mcp-server.md))  |
 | `server/agent/providers/`       | Provider adapters (see "Agent providers" below)                                                     |
 | `server/orchestration-skills/`  | Bundled catalog, host selection, convergence, and skill-directory transactions                      |
 | `server/relay-transport.ts`     | Outbound relay connection with E2E encryption                                                       |
@@ -482,7 +483,7 @@ All providers:
 - Map tool calls to a normalized `ToolCallDetail` type
 - Expose provider-specific modes (plan, default, full-access)
 
-Providers that can accept native tool definitions should set `supportsNativePaseoTools` and read `launchContext.paseoTools`. The daemon then passes the shared Paseo tool catalog directly and removes the internal Paseo MCP server from that provider launch config. Providers that only support MCP continue to receive the same tools through the MCP fallback at `/mcp/agents`.
+Providers that can accept native tool definitions should set `supportsNativePaseoTools` and read `launchContext.paseoTools`. The daemon then passes the shared Paseo tool catalog directly and removes the internal Paseo MCP server from that provider launch config. Providers that only support MCP continue to receive the same tools through the MCP fallback at `/_internal/mcp/agents`.
 
 ## Data flow: running an agent
 
@@ -501,9 +502,9 @@ Providers that can accept native tool definitions should set `supportsNativePase
 ```
 $PASEO_HOME/
 ├── agents/{cwd-with-dashes}/{agent-id}.json   # Agent record
-├── paseo.db                                    # Daemon database (SQLite): agent timelines and message queues
+├── paseo.db                                    # Daemon database (SQLite): agent timelines, message queues, MCP Server tokens
 ├── projects/projects.json                      # Project registry
-├── projects/workspaces.json                    # Workspace registry
+├── projects/workspaces.v2.json                 # Workspace registry (see data-model.md)
 ├── projects/icons/                             # Custom project icon images
 ├── portfolios/portfolios.json                  # Portfolio registry
 ├── schedules/                                  # Scheduled-agent definitions and runs
@@ -516,7 +517,7 @@ $PASEO_HOME/
 
 The supervisor alone publishes its ready worker's endpoint in `paseo.pid`, clears it before respawn, and fails if any worker exits before first readiness. CLI home selection trusts only that live record; config expresses desired state, never an endpoint fallback. POSIX home stop signals the captured supervisor without TCP. Windows graceful stop and ordinary RPCs trust the published endpoint. This metadata is not cryptographic listener ownership: edited endpoints, copied identities, PID reuse, and address takeover races remain outside that guarantee. A stale heartbeat never permits reclaiming a live lock.
 
-Worker restart retains supervisor arguments/environment and rereads the configuration file. Updating a package and observing its new worker version do not refresh the running supervisor code; the launcher owns full-process replacement. See [CLI lifecycle contracts](../public-docs/cli.md#daemon-management).
+Worker restart retains supervisor arguments/environment and rereads the configuration file. Updating a package and observing its new worker version do not refresh the running supervisor code; the launcher owns full-process replacement. See [CLI lifecycle contracts](../public-docs/reference/cli.md#paseo-daemon).
 
 ## Outbound networking
 

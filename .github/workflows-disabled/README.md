@@ -16,6 +16,7 @@ infrastructure this fork does not configure yet:
 | `docker.yml`                   | GHCR image publish on `main`             |
 | `nix.yml`                      | Nix/Cachix build farm                    |
 | `nix-update-hash.yml`          | Paseo bot app credentials                |
+| `nightly.yml`                  | Nightly publishing of the parked lanes   |
 | `release-notes-sync.yml`       | Upstream release note automation         |
 
 To re-enable one, move it back into `.github/workflows/` and configure the

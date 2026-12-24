@@ -5,9 +5,9 @@ import type { AgentStorage, StoredAgentRecord } from "./agent-storage.js";
 
 /**
  * Shared "durable pending item on a StoredAgentRecord, delivered at a safe
- * boundary" primitive. `coordination-signals.ts` and `finish-notification.ts`
- * both persist small queues of not-yet-delivered items on an agent record and
- * only dispatch them when the recipient has no in-flight run. This module
+ * boundary" primitive. `coordination-signals.ts` persists a small queue of
+ * not-yet-delivered items on an agent record and only dispatches them when the
+ * recipient has no in-flight run. This module
  * owns the two mechanics that are otherwise easy to duplicate incorrectly:
  * serialized read-modify-write per agent record, and idle-gated delivery with
  * bounded in-process retry plus daemon-restart resume.
@@ -44,10 +44,10 @@ export interface PendingDeliveryDispatchResult {
 
 // Keyed by the AgentStorage instance, NOT per call to
 // createSerializedRecordUpdateQueue. Every consumer of this primitive
-// (coordination-signals.ts, finish-notification.ts, and any future caller)
+// (coordination-signals.ts and any future caller)
 // must serialize read-modify-write on the SAME record through the SAME
 // per-agentId promise chain: a caller's StoredAgentRecord carries
-// coordinationSignals, finishNotificationDeliveries, and eventPolicyStates
+// coordinationSignals, leadHandoffs, and eventPolicyStates
 // side by side, so two independently-built queues for the identical
 // underlying storage could each read the record, mutate a different field,
 // and upsert — silently clobbering whichever wrote second. Sharing identity

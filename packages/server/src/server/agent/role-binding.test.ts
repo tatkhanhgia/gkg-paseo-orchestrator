@@ -815,6 +815,11 @@ describe("native Foundation role materialization", () => {
       "cancel_agent",
       "archive_agent",
       "get_agent_activity",
+      "subscribe_agent",
+      "unsubscribe_agent",
+      "list_agent_subscriptions",
+      "subscribe_change_request",
+      "unsubscribe_change_request",
       "create_room",
       "start_council",
       "record_council_seat",
@@ -840,7 +845,7 @@ describe("native Foundation role materialization", () => {
       "browser_screenshot",
       "browser_logs",
     ]);
-    expect(leadPolicy?.allowedTools).toHaveLength(36);
+    expect(leadPolicy?.allowedTools).toHaveLength(41);
     expect(leadPolicy?.allowedTools).toEqual(
       expect.not.arrayContaining([
         "signal_agent",

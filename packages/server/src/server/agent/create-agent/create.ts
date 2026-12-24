@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import type { AgentSubscriptions } from "../agent-subscriptions/index.js";
 import type { AgentPromptSource } from "../agent-messages/index.js";
 import type { Logger } from "pino";
 
@@ -16,7 +18,7 @@ import type {
 } from "../../messages.js";
 import type { AgentManager, CreateAgentOptions, ManagedAgent } from "../agent-manager.js";
 import type { AgentPromptInput, AgentRunOptions, AgentSessionConfig } from "../agent-sdk-types.js";
-import type { AgentStorage, FinishNotificationWatch } from "../agent-storage.js";
+import type { AgentStorage } from "../agent-storage.js";
 import type { AgentOwner } from "../agent-owner.js";
 import type { PaseoRoleId } from "@getpaseo/protocol/role-binding";
 import type {
@@ -25,15 +27,9 @@ import type {
 } from "@getpaseo/protocol/assignment-contract";
 import type { ProviderSnapshotManager } from "../provider-snapshot-manager.js";
 import { startCreatedAgentInitialPrompt } from "../agent-prompt.js";
-import {
-  attachFinishNotificationWatch,
-  cancelFinishNotificationWatch,
-  registerFinishNotificationWatch,
-  type FinishNotificationDependencies,
-} from "../finish-notification.js";
 import { resolveCreateAgentTitles } from "../create-agent-title.js";
 import { resolveAgentPrompt, type ResolvedAgentPrompt } from "../prompt-attachments.js";
-import { normalizeClientMessageId, resolveClientMessageId } from "../../client-message-id.js";
+import { resolveClientMessageId } from "../../client-message-id.js";
 import { resolveRequiredProviderModel, type ResolvedProviderModel } from "../mcp-shared.js";
 import {
   inheritAgentBackground,
@@ -54,6 +50,7 @@ interface McpWorkspaceIntent {
 }
 
 export interface CreateAgentCommandDependencies {
+  agentSubscriptions?: AgentSubscriptions;
   agentManager: AgentManager;
   agentStorage: AgentStorage;
   logger: Logger;
@@ -70,7 +67,6 @@ export interface CreateAgentCommandDependencies {
   rollbackWorktreeAfterFailedCreate?: (
     createdWorktree: CreatePaseoWorktreeWorkflowResult,
   ) => Promise<void>;
-  resolveCouncilSeatProjection?: FinishNotificationDependencies["resolveCouncilSeatProjection"];
 }
 
 export type EnsureWorkspaceForCreate = (
@@ -133,7 +129,7 @@ export interface CreateAgentFromMcpInput {
    * dispatch-only behavior upstream daemon callers (Hub, schedules) rely on.
    */
   runInBackground?: boolean;
-  notifyOnFinish: boolean;
+  subscribe: boolean;
   internal?: boolean;
   /** Omitted with a caller, the caller agent's own background applies. */
   background?: boolean;
@@ -270,8 +266,6 @@ export async function createAgentCommand(
 ): Promise<CreateAgentCommandResult> {
   const transaction = createAgentTransaction(input);
   let createdAgentId: string | null = null;
-  let finishWatch: FinishNotificationWatch | null = null;
-  let finishWatchStop: (() => void) | null = null;
   try {
     assertCouncilCreateAuthority(input);
     preflightRoleCreate(dependencies.agentManager, input);
@@ -289,34 +283,15 @@ export async function createAgentCommand(
 
     if (input.kind === "session") await input.onAgentReady?.(snapshot);
 
-    // Register the durable finish-notification intent BEFORE the initial
-    // prompt is dispatched (not after, as the pre-G1 path did): if the
-    // daemon crashes between dispatch and attaching the live watcher, this
-    // durable record is the only evidence the intent ever existed for
-    // restart recovery to reconcile against.
-    const shouldWatchFinish =
-      input.kind === "mcp" && Boolean(input.notifyOnFinish) && Boolean(input.callerAgentId);
-    const finishNotificationDependencies = {
-      agentManager: dependencies.agentManager,
-      agentStorage: dependencies.agentStorage,
-      logger: dependencies.logger,
-      resolveCouncilSeatProjection: dependencies.resolveCouncilSeatProjection,
-    };
-    if (shouldWatchFinish && input.kind === "mcp" && input.callerAgentId) {
-      finishWatch = await registerFinishNotificationWatch(finishNotificationDependencies, {
-        childAgentId: snapshot.id,
-        callerAgentId: input.callerAgentId,
-        // A detached child has no parent label to re-check at delivery; the
-        // caller asked for the notification, so it still gets it.
-        requireParentOwnership: input.detached !== true,
-      });
-      // Subscribe before dispatch so the accepted turn-start state is the
-      // first factual run receipt available to this watch. An idle snapshot
-      // before that point is intentionally not a finish outcome.
-      finishWatchStop = attachFinishNotificationWatch(finishNotificationDependencies, {
-        childAgentId: snapshot.id,
-        watch: finishWatch,
-      });
+    const subscription = await subscribeCallerBeforePrompt(dependencies, input, {
+      childAgentId: snapshot.id,
+      hasPrompt: resolved.prompt !== undefined,
+    });
+
+    // Until the first turn starts, nothing else records that the watcher is waiting for it.
+    const firstTurnAwaited = subscription && resolved.prompt !== undefined;
+    if (firstTurnAwaited) {
+      await dependencies.agentStorage.setInterruptedTurn(snapshot.id, randomUUID());
     }
 
     let liveSnapshot = snapshot;
@@ -329,21 +304,27 @@ export async function createAgentCommand(
       });
     }
     if (resolved.prompt !== undefined) {
-      const sendResult = await sendInitialPrompt(dependencies, resolved, snapshot);
+      const sendResult = await sendInitialPrompt(dependencies, resolved, snapshot).catch(
+        async (error) => {
+          if (subscription) await dependencies.agentSubscriptions?.unsubscribe(subscription);
+          throw error;
+        },
+      );
       initialPromptStarted = sendResult.started;
       liveSnapshot = sendResult.liveSnapshot;
       initialPromptError = sendResult.error ?? null;
-    }
-
-    if (finishWatch && !initialPromptStarted) {
-      // The run this watch was for never started: nothing to watch, and
-      // leaving it "active" would linger forever in restart resume.
-      finishWatchStop?.();
-      finishWatchStop = null;
-      await cancelFinishNotificationWatch(finishNotificationDependencies, {
-        childAgentId: snapshot.id,
-        watch: finishWatch,
-      });
+      // The run being waited for never started, so nothing will ever settle this watch.
+      if (subscription && !initialPromptStarted) {
+        await dependencies.agentSubscriptions?.unsubscribe(subscription);
+      }
+      // Not awaited: the create must not answer later than the run it has just started.
+      if (firstTurnAwaited) {
+        void dependencies.agentStorage
+          .setInterruptedTurn(snapshot.id, null)
+          .catch((error) =>
+            dependencies.logger.warn({ err: error, agentId: snapshot.id }, "Turn mark not cleared"),
+          );
+      }
     }
 
     return {
@@ -358,6 +339,30 @@ export async function createAgentCommand(
     await rollbackFailedCreate(dependencies, transaction, createdAgentId);
     throw error;
   }
+}
+
+/**
+ * Subscribe before the initial prompt is dispatched: a run that ends at once, or a daemon that
+ * dies in between, still leaves a stored watcher.
+ */
+async function subscribeCallerBeforePrompt(
+  dependencies: CreateAgentCommandDependencies,
+  input: CreateAgentCommandInput,
+  child: { childAgentId: string; hasPrompt: boolean },
+): Promise<{ subscriberAgentId: string; targetAgentId: string } | null> {
+  if (input.kind !== "mcp" || !input.subscribe || !input.callerAgentId) return null;
+  const subscription = {
+    subscriberAgentId: input.callerAgentId,
+    targetAgentId: child.childAgentId,
+  };
+  await requireAgentSubscriptions(dependencies).subscribe({
+    ...subscription,
+    // A detached child has no parent label, so the watch does not end with that relation.
+    boundToParent: !(input.detached ?? false),
+    initiallyActive: child.hasPrompt,
+    awaitingInitialRun: child.hasPrompt,
+  });
+  return subscription;
 }
 
 function preflightRoleCreate(agentManager: AgentManager, input: CreateAgentCommandInput): void {
@@ -446,14 +451,13 @@ async function resolveSessionCreateAgent(
       logger: dependencies.logger,
     }));
   const hasPromptContent = Array.isArray(prompt) ? prompt.length > 0 : prompt.length > 0;
-  const clientMessageId = normalizeClientMessageId(input.clientMessageId);
-  const runOptions: AgentRunOptions | undefined =
-    input.outputSchema || clientMessageId
-      ? {
-          ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}),
-          ...(clientMessageId ? { clientMessageId } : {}),
-        }
-      : undefined;
+  // The first message is recorded under its id, with its images. Clients that send none (the
+  // CLI, plugins) get one here, as the app's own sends already carry one.
+  const clientMessageId = resolveClientMessageId(input.clientMessageId);
+  const runOptions: AgentRunOptions = {
+    ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}),
+    clientMessageId,
+  };
   const workspaceId = input.workspaceId;
 
   return {
@@ -481,9 +485,7 @@ async function resolveSessionCreateAgent(
     background: true,
     // Registration commits creation. First-turn failures belong to the created agent.
     promptFailure: "return-error",
-    promptLogger: dependencies.logger.child({
-      clientMessageId: resolveClientMessageId(input.clientMessageId),
-    }),
+    promptLogger: dependencies.logger.child({ clientMessageId }),
   };
 }
 
@@ -525,7 +527,7 @@ async function resolveMcpCreateAgent(
       : null,
     labels: input.labels,
     childAgentDefaultLabels: input.callerContext?.childAgentDefaultLabels,
-    legacyDetached: input.detached ?? false,
+    detached: input.detached ?? false,
     resolveWorkspace: async (workspaceId) => ({ workspaceId, cwd: resolvedCwd }),
     createWorkspace: async () => {
       const workspaceId = requireResolvedWorkspaceId(
@@ -842,4 +844,11 @@ async function createMcpWorktree(
   } catch (error) {
     throw toWorktreeRequestError(error);
   }
+}
+
+function requireAgentSubscriptions(
+  dependencies: CreateAgentCommandDependencies,
+): AgentSubscriptions {
+  if (!dependencies.agentSubscriptions) throw new Error("Agent subscriptions are not configured");
+  return dependencies.agentSubscriptions;
 }

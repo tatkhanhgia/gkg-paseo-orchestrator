@@ -52,7 +52,8 @@ export function useTopologyPanelDescriptor(
 }
 
 export function useTopologyPanelState() {
-  const { serverId, workspaceId, openTab } = usePaneContext();
+  const { workspace: workspaceRef, openTab } = usePaneContext();
+  const { serverId, workspaceId } = workspaceRef;
   const workspace = useWorkspace(serverId, workspaceId);
   const supportsIssues = useHostFeature(serverId, "beadsIssues");
   const projectId = workspace?.projectId ?? "";

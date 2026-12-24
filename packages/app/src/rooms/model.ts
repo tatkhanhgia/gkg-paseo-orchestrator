@@ -36,9 +36,9 @@ export function describeRoomPlacement(
   const projectName =
     workspace.projectCustomName ??
     workspace.projectDisplayName ??
-    projectDisplayNameFromProjectId(workspace.projectId);
+    (workspace.projectId ? projectDisplayNameFromProjectId(workspace.projectId) : null);
   const workspaceName = workspace.title ?? workspace.name;
-  return { text: `${projectName} / ${workspaceName}`, legacy: false };
+  return { text: projectName ? `${projectName} / ${workspaceName}` : workspaceName, legacy: false };
 }
 
 export interface InsertRoomMentionResult {

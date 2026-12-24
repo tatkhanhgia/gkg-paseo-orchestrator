@@ -5,7 +5,15 @@ import * as path from "node:path";
 import { promisify } from "node:util";
 import pino from "pino";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { PermissionResult, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
+import type {
+  McpSdkServerConfigWithInstance,
+  PermissionResult,
+  SDKMessage,
+  SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import type { ClaudeQueryFactory } from "./query.js";
+import type { PaseoToolCatalog } from "../../tools/types.js";
 
 import { createTestLogger } from "../../../../test-utils/test-logger.js";
 import * as executableUtils from "../../../../executable-resolution/executable-resolution.js";
@@ -512,7 +520,7 @@ describe("ClaudeAgentClient.fetchCatalog", () => {
         force: false,
       });
 
-      expect(models.find((model) => model.isDefault)?.id).toBe("claude-opus-5-5");
+      expect(models.find((model) => model.isDefault)?.id).toBe("claude-opus-5-6");
       expect(models.map((model) => model.id)).toContain("claude-fable-5");
     } finally {
       await fs.rm(emptyConfigDir, { recursive: true, force: true });
@@ -998,7 +1006,8 @@ describe("ClaudeAgentSession features", () => {
         expect(options?.disallowedTools).toEqual(
           expect.arrayContaining(["mcp__notes__delete", "Bash", "Write", "Edit", "NotebookEdit"]),
         );
-        expect(options?.extraArgs).toBeUndefined();
+        // Only the flag Paseo sets for every session; the requested CLI flags are dropped.
+        expect(options?.extraArgs).toEqual({ "replay-user-messages": null });
         expect(options?.sandbox).toBeUndefined();
         expect(options?.settings).toBeUndefined();
         expect(options?.additionalDirectories).toEqual(["/srv/reference"]);
@@ -1614,7 +1623,7 @@ describe("ClaudeAgentSession features", () => {
         mcpServers: {
           paseo: {
             type: "http",
-            url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+            url: "http://127.0.0.1:6767/_internal/mcp/agents?callerAgentId=agent-1",
             headers: { Authorization: "Bearer secret-token" },
           },
         },
@@ -1647,13 +1656,26 @@ describe("ClaudeAgentSession features", () => {
         {
           provider: "claude",
           cwd,
-          mcpServers: { paseo: { type: "http", url: "http://127.0.0.1/mcp/agents" } },
+          mcpServers: { docs: { type: "http", url: "http://127.0.0.1/docs" } },
         },
         { env: { TEST_CLAUDE_WORKSPACE_VERSION: "2.1.325" } },
       );
+      const events: AgentStreamEvent[] = [];
+      session.subscribe((event) => events.push(event));
       try {
-        await expect(session.setModel?.("claude-sonnet-4-6")).rejects.toThrow("Update Claude Code");
-        expect(launches).toHaveLength(0);
+        await session.setModel?.("claude-sonnet-4-6");
+        expect(launches).toHaveLength(1);
+        expect(launches[0]?.options.mcpServers).toBeUndefined();
+        expect(launches[0]?.options.mcpServersDelivery).toBeUndefined();
+        expect(events).toContainEqual({
+          type: "timeline",
+          provider: "claude",
+          item: {
+            type: "notification",
+            level: "warning",
+            message: expect.stringMatching(/docs.*2\.1\.325.*2\.1\.326/s),
+          },
+        });
       } finally {
         await session.close();
       }
@@ -1662,7 +1684,7 @@ describe("ClaudeAgentSession features", () => {
     }
   });
 
-  test("uses stdin on new launches and relaunches after Claude Code upgrades", async () => {
+  test("degrades external MCP servers on Claude < 2.1.326 while keeping in-process Paseo tools, and re-enables them after upgrade", async () => {
     const { queryFactory, launches } = createQueryMock();
     let version = "2.1.325";
     const client = new ClaudeAgentClient({
@@ -1671,27 +1693,66 @@ describe("ClaudeAgentSession features", () => {
       resolveBinary: async () => "/test/claude/bin",
       resolveVersion: async () => version,
     });
+    const paseoTools: PaseoToolCatalog = {
+      tools: new Map([
+        [
+          "list_agents",
+          {
+            name: "list_agents",
+            description: "List agents",
+            inputSchema: {},
+            handler: async () => ({ content: [{ type: "text", text: "[]" }] }),
+          },
+        ],
+      ]),
+      getTool: (name) => paseoTools.tools.get(name),
+      executeTool: async () => ({ content: [{ type: "text", text: "[]" }] }),
+    };
     const config = {
       provider: "claude",
       cwd: process.cwd(),
-      mcpServers: { paseo: { type: "http", url: "http://127.0.0.1/mcp/agents" } },
+      mcpServers: { docs: { type: "http", url: "http://127.0.0.1/docs" } },
     } as const;
-    const existing = await client.createSession(config);
+    const existing = await client.createSession(config, { paseoTools });
+    const events: AgentStreamEvent[] = [];
+    existing.subscribe((event) => events.push(event));
     try {
-      await expect(existing.setModel?.("claude-sonnet-4-6")).rejects.toThrow("Update Claude Code");
-      expect(launches).toHaveLength(0);
+      await existing.setModel?.("claude-sonnet-4-6");
+      expect(launches).toHaveLength(1);
+      expect(launches[0]?.options.mcpServersDelivery).toBeUndefined();
+      expect(
+        Object.keys((launches[0]?.options.mcpServers as Record<string, unknown>) ?? {}),
+      ).toEqual(["paseo"]);
+      expect(
+        (launches[0]?.options.mcpServers as Record<string, { type?: string }>)?.paseo?.type,
+      ).toBe("sdk");
+      expect(
+        events.filter((e) => e.type === "timeline" && e.item.type === "notification"),
+      ).toHaveLength(1);
+
+      // A second launch at the same old version does not duplicate the warning.
+      await existing.setThinkingOption?.("high");
+      await existing.setModel?.("claude-sonnet-4-6");
+      expect(
+        events.filter((e) => e.type === "timeline" && e.item.type === "notification"),
+      ).toHaveLength(1);
 
       version = "2.1.326";
-      const fresh = await client.createSession(config);
+      const fresh = await client.createSession(config, { paseoTools });
       try {
         await fresh.setModel?.("claude-sonnet-4-6");
-        await existing.setThinkingOption?.("high");
+        await existing.setThinkingOption?.("low");
         await existing.setModel?.("claude-sonnet-4-6");
 
-        expect(launches.map(({ options }) => options.mcpServersDelivery)).toEqual([
+        expect(launches.slice(-2).map(({ options }) => options.mcpServersDelivery)).toEqual([
           "initialize",
           "initialize",
         ]);
+        expect(
+          Object.keys(
+            (launches.at(-1)?.options.mcpServers as Record<string, unknown>) ?? {},
+          ).sort(),
+        ).toEqual(["docs", "paseo"]);
       } finally {
         await fresh.close();
       }
@@ -1700,31 +1761,335 @@ describe("ClaudeAgentSession features", () => {
     }
   });
 
-  test("requires a supported Claude Code version only on launches with MCP servers", async () => {
-    const { queryFactory } = createQueryMock();
+  async function connectInMemoryMcpTransport(server: McpSdkServerConfigWithInstance["instance"]) {
+    const sent: Array<Record<string, unknown>> = [];
+    const pending = new Map<number, (msg: Record<string, unknown>) => void>();
+    let closed = false;
+    const transport: {
+      onclose?: () => void;
+      onerror?: (err: Error) => void;
+      onmessage?: (msg: Record<string, unknown>) => void;
+      start: () => Promise<void>;
+      send: (msg: Record<string, unknown>) => Promise<void>;
+      close: () => Promise<void>;
+    } = {
+      start: async () => undefined,
+      send: async (msg) => {
+        sent.push(msg);
+        if (typeof msg.id === "number") {
+          const resolve = pending.get(msg.id);
+          if (resolve) {
+            pending.delete(msg.id);
+            resolve(msg);
+          }
+        }
+      },
+      close: async () => {
+        closed = true;
+        transport.onclose?.();
+      },
+    };
+    await server.connect(transport as never);
+    const request = (id: number, method: string, params?: Record<string, unknown>) =>
+      new Promise<Record<string, unknown>>((resolve) => {
+        pending.set(id, resolve);
+        transport.onmessage?.({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) });
+      });
+    return {
+      sent,
+      request,
+      notify: (method: string) => transport.onmessage?.({ jsonrpc: "2.0", method }),
+      sendFireAndForget: (id: number, method: string, params?: Record<string, unknown>) =>
+        transport.onmessage?.({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) }),
+      isClosed: () => closed,
+    };
+  }
+
+  test("attaches in-process Paseo SDK MCP tools without probing Claude version, runs tools with progress, and cleans up on close", async () => {
+    const { queryFactory, launches } = createQueryMock();
+    const resolveVersion = vi.fn(async () => "2.1.300");
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory,
+      resolveBinary: async () => "/test/claude/bin",
+      resolveVersion,
+    });
+    expect(client.capabilities.supportsNativePaseoTools).toBe(true);
+
+    let slowAborted = false;
+    let releaseSlow: (() => void) | null = null;
+    const paseoTools: PaseoToolCatalog = {
+      tools: new Map([
+        [
+          "echo_note",
+          {
+            name: "echo_note",
+            title: "Echo note",
+            description: "Echo a note with progress",
+            inputSchema: { note: z.string() },
+            handler: async () => ({ content: [{ type: "text", text: "unused" }] }),
+          },
+        ],
+        [
+          "slow_wait",
+          {
+            name: "slow_wait",
+            description: "Wait until aborted",
+            inputSchema: {},
+            handler: async () => ({ content: [{ type: "text", text: "unused" }] }),
+          },
+        ],
+      ]),
+      getTool: (name) => paseoTools.tools.get(name),
+      executeTool: async (name, rawArgs, context) => {
+        if (name === "echo_note") {
+          context?.notifyProgress?.();
+          const note = (rawArgs as { note: string }).note;
+          return { content: [{ type: "text", text: `echo:${note}` }], structuredContent: { note } };
+        }
+        await new Promise<void>((resolve) => {
+          releaseSlow = resolve;
+          context?.signal?.addEventListener("abort", () => {
+            slowAborted = true;
+            resolve();
+          });
+        });
+        return { content: [{ type: "text", text: "aborted" }] };
+      },
+    };
+
+    const session = await client.createSession(
+      { provider: "claude", cwd: process.cwd() },
+      { paseoTools },
+    );
+    resolveVersion.mockClear();
+    try {
+      await session.setModel?.("claude-sonnet-4-6");
+      expect(resolveVersion).not.toHaveBeenCalled();
+      expect(launches).toHaveLength(1);
+      expect(launches[0]?.options.mcpServersDelivery).toBeUndefined();
+      const sdkServer = (
+        launches[0]?.options.mcpServers as
+          | Record<string, McpSdkServerConfigWithInstance>
+          | undefined
+      )?.paseo;
+      if (!sdkServer) throw new Error("Expected in-process paseo SDK MCP server");
+      expect(sdkServer.type).toBe("sdk");
+      expect(sdkServer.name).toBe("paseo");
+
+      const rpc = await connectInMemoryMcpTransport(sdkServer.instance);
+      await rpc.request(1, "initialize", {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "claude-code", version: "2.1.300" },
+      });
+      rpc.notify("notifications/initialized");
+
+      const listResp = (await rpc.request(2, "tools/list")).result as {
+        tools: Array<{ name: string }>;
+      };
+      expect(listResp.tools.map((t) => t.name).sort()).toEqual(["echo_note", "slow_wait"]);
+
+      const callResp = (
+        await rpc.request(3, "tools/call", {
+          name: "echo_note",
+          arguments: { note: "hi" },
+          _meta: { progressToken: "pt-1" },
+        })
+      ).result as { content: Array<{ type: string; text: string }> };
+      expect(rpc.sent).toContainEqual({
+        jsonrpc: "2.0",
+        method: "notifications/progress",
+        params: { progressToken: "pt-1", progress: 1 },
+      });
+      expect(callResp.content[0]?.text).toContain("echo:hi");
+
+      // Start an in-flight tool call, then trigger a query restart and verify cleanup + fresh instance.
+      rpc.sendFireAndForget(4, "tools/call", { name: "slow_wait", arguments: {} });
+      await vi.waitFor(() => expect(releaseSlow).not.toBeNull());
+
+      await session.setThinkingOption?.("high");
+      await session.setModel?.("claude-sonnet-4-6");
+      expect(rpc.isClosed()).toBe(true);
+      expect(slowAborted).toBe(true);
+      expect(launches).toHaveLength(2);
+      const restartedServer = (
+        launches[1]?.options.mcpServers as
+          | Record<string, McpSdkServerConfigWithInstance>
+          | undefined
+      )?.paseo;
+      if (!restartedServer) throw new Error("Expected restarted in-process paseo SDK MCP server");
+      expect(restartedServer.type).toBe("sdk");
+      expect(restartedServer.instance).not.toBe(sdkServer.instance);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("omits mcpServers when Paseo tools are disabled and no external servers are configured", async () => {
+    const { queryFactory, launches } = createQueryMock();
     const client = new ClaudeAgentClient({
       logger,
       queryFactory,
       resolveBinary: async () => "/test/claude/bin",
       resolveVersion: async () => "2.1.325",
     });
-    const config = { provider: "claude", cwd: process.cwd() } as const;
-    const launch = async (sessionConfig: Parameters<typeof client.createSession>[0]) => {
-      const session = await client.createSession(sessionConfig);
+    const session = await client.createSession({ provider: "claude", cwd: process.cwd() });
+    try {
+      await session.setModel?.("claude-sonnet-4-6");
+      expect(launches[0]?.options.mcpServers).toBeUndefined();
+      expect(launches[0]?.options.mcpServersDelivery).toBeUndefined();
+    } finally {
+      await session.close();
+    }
+  });
+
+  test.each([
+    { reportedVersion: "2.1.300", deliveryPhrase: "over stdin" },
+    { reportedVersion: undefined, deliveryPhrase: "from the initialize request" },
+  ])(
+    "retries without external MCP servers when an unreadable wrapper hits the SDK old-version initialize error (version=$reportedVersion)",
+    async ({ reportedVersion, deliveryPhrase }) => {
+      const versionPart = reportedVersion ? ` (version ${reportedVersion})` : "";
+      const sdkError = new Error(
+        `This Claude Code${versionPart} is too old to read MCP servers ${deliveryPhrase}, so the session was ended and no further prompt was sent. Update the Claude Code you start through pathToClaudeCodeExecutable or spawnClaudeCodeProcess to 2.1.326 or newer, stop setting those options to use the bundled one, or set mcpServersDelivery: 'argv', which puts the servers' env and headers on Claude Code's command line, where other users of the machine can read them.`,
+      );
+      const launches: Array<{ options: Record<string, unknown> }> = [];
+      const fallbackMock = createQueryMock();
+      const queryFactory: ClaudeQueryFactory = vi.fn((input) => {
+        launches.push(input as unknown as { options: Record<string, unknown> });
+        if (launches.length === 1) {
+          const reject = async (): Promise<never> => {
+            throw sdkError;
+          };
+          return {
+            close: vi.fn(),
+            return: async () => undefined,
+            initializationResult: reject,
+            applyFlagSettings: reject,
+            setModel: reject,
+            setPermissionMode: reject,
+            supportedCommands: reject,
+            supportedModels: async () => [],
+            getContextUsage: async () => undefined,
+            [Symbol.asyncIterator]: () => ({ next: reject }),
+          } as unknown as ReturnType<ClaudeQueryFactory>;
+        }
+        return {
+          ...fallbackMock.queryMock,
+          initializationResult: async () => ({ commands: [], models: [], agents: [] }),
+          supportedCommands: async () => [{ name: "help", description: "Help" }],
+          setPermissionMode: async () => undefined,
+        } as unknown as ReturnType<ClaudeQueryFactory>;
+      });
+
+      const paseoTools: PaseoToolCatalog = {
+        tools: new Map(),
+        getTool: () => undefined,
+        executeTool: async () => ({ content: [] }),
+      };
+
+      const client = new ClaudeAgentClient({
+        logger,
+        queryFactory,
+        resolveBinary: async () => "/test/claude/bin",
+        resolveVersion: async () => {
+          throw new Error("Unable to parse Claude Code version from --version output");
+        },
+      });
+      const session = await client.createSession(
+        {
+          provider: "claude",
+          cwd: process.cwd(),
+          mcpServers: {
+            docs: {
+              type: "http",
+              url: "http://127.0.0.1:9999/mcp",
+              headers: { Authorization: "Bearer secret-token" },
+            },
+          },
+        },
+        { paseoTools },
+      );
+      const events: AgentStreamEvent[] = [];
+      session.subscribe((event) => events.push(event));
+
       try {
-        await session.setModel?.("claude-sonnet-4-6");
+        await expect(session.listCommands?.()).resolves.toEqual(
+          expect.arrayContaining([expect.objectContaining({ name: "help" })]),
+        );
+        expect(launches).toHaveLength(2);
+        expect(launches[0]?.options.mcpServersDelivery).toBe("initialize");
+        expect(
+          Object.keys((launches[0]?.options.mcpServers as Record<string, unknown>) ?? {}).sort(),
+        ).toEqual(["docs", "paseo"]);
+        expect(launches[1]?.options.mcpServersDelivery).toBeUndefined();
+        expect(
+          Object.keys((launches[1]?.options.mcpServers as Record<string, unknown>) ?? {}),
+        ).toEqual(["paseo"]);
+        const expectedPattern = reportedVersion
+          ? new RegExp(`docs.*${reportedVersion.replaceAll(".", "\\.")}.*2\\.1\\.326`, "s")
+          : /docs.*2\.1\.326/s;
+        expect(events).toContainEqual({
+          type: "timeline",
+          provider: "claude",
+          item: {
+            type: "notification",
+            level: "warning",
+            message: expect.stringMatching(expectedPattern),
+          },
+        });
       } finally {
         await session.close();
       }
-    };
-    await launch(config);
-    await launch({ ...config, mcpServers: {} });
+    },
+  );
 
-    const withMcp = {
-      ...config,
-      mcpServers: { paseo: { type: "http", url: "http://127.0.0.1/mcp/agents" } },
-    } as const;
-    await expect(launch(withMcp)).rejects.toThrow("Update Claude Code to 2.1.326 or later");
+  test("propagates non-version initialize failures without retrying when external MCP servers are configured", async () => {
+    const initError = new Error("EPIPE: broken pipe");
+    const launches: Array<{ options: Record<string, unknown> }> = [];
+    const queryFactory: ClaudeQueryFactory = vi.fn((input) => {
+      launches.push(input as unknown as { options: Record<string, unknown> });
+      const reject = async (): Promise<never> => {
+        throw initError;
+      };
+      return {
+        close: vi.fn(),
+        return: async () => undefined,
+        initializationResult: reject,
+        applyFlagSettings: reject,
+        setModel: reject,
+        setPermissionMode: reject,
+        supportedCommands: reject,
+        supportedModels: async () => [],
+        getContextUsage: async () => undefined,
+        [Symbol.asyncIterator]: () => ({ next: reject }),
+      } as unknown as ReturnType<ClaudeQueryFactory>;
+    });
+
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory,
+      resolveBinary: async () => "/test/claude/bin",
+      resolveVersion: async () => "2.1.326",
+    });
+    const session = await client.createSession({
+      provider: "claude",
+      cwd: process.cwd(),
+      mcpServers: { docs: { type: "http", url: "http://127.0.0.1:9999/mcp" } },
+    });
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+
+    try {
+      await expect(session.listCommands?.()).rejects.toThrow("EPIPE: broken pipe");
+      expect(launches).toHaveLength(1);
+      expect(events.filter((e) => e.type === "timeline" && e.item.type === "notification")).toEqual(
+        [],
+      );
+    } finally {
+      await session.close();
+    }
   });
 
   test("passes extra Claude Code CLI arguments to the SDK", async () => {
@@ -1746,7 +2111,11 @@ describe("ClaudeAgentSession features", () => {
       turnId: expect.stringMatching(/^foreground-turn-/),
     });
 
-    expect(launches[0]?.options.extraArgs).toEqual({ chrome: null, model: "x" });
+    expect(launches[0]?.options.extraArgs).toEqual({
+      chrome: null,
+      model: "x",
+      "replay-user-messages": null,
+    });
     await session.close();
   });
 
@@ -1775,7 +2144,7 @@ describe("ClaudeAgentSession features", () => {
     await session.startTurn("hello");
 
     const options = queryFactory.mock.calls[0]?.[0].options;
-    expect(options?.extraArgs).toEqual({ chrome: null });
+    expect(options?.extraArgs).toEqual({ chrome: null, "replay-user-messages": null });
     expect(options?.settings).toEqual({
       env: { ENABLE_TOOL_SEARCH: "false" },
       permissions: { deny: ["Monitor"] },
@@ -1804,7 +2173,7 @@ describe("ClaudeAgentSession features", () => {
     await session.startTurn("hello");
 
     const options = queryFactory.mock.calls[0]?.[0].options;
-    expect(options?.extraArgs).toEqual({});
+    expect(options?.extraArgs).toEqual({ "replay-user-messages": null });
     expect(options?.settings).toEqual({
       env: { ENABLE_TOOL_SEARCH: "false" },
       disableAllHooks: true,
@@ -2353,6 +2722,8 @@ describe("ClaudeAgentSession features", () => {
 
   test.each([
     ["supported model", "claude-opus-4-8", { type: "disabled" }, undefined],
+    ["Opus 5.6", "claude-opus-5-6", { type: "adaptive", display: "summarized" }, "medium"],
+    ["Sonnet 5.6", "claude-sonnet-5-6", { type: "adaptive", display: "summarized" }, "medium"],
     ["Mythos 5.1", "claude-mythos-5-1", { type: "adaptive", display: "summarized" }, "high"],
     ["Fable 5.2", "claude-fable-5-2", { type: "adaptive", display: "summarized" }, "medium"],
     ["Mythos 5.2", "claude-mythos-5-2", { type: "adaptive", display: "summarized" }, "medium"],
@@ -2403,25 +2774,28 @@ describe("ClaudeAgentSession features", () => {
     await session.close();
   });
 
-  test("rejects disabled thinking on Sonnet 5.5, which only runs with adaptive thinking", async () => {
-    const { queryFactory } = createQueryMock();
-    const client = new ClaudeAgentClient({
-      logger,
-      queryFactory,
-      resolveBinary: async () => "/test/claude/bin",
-    });
-    const session = await client.createSession({
-      provider: "claude",
-      cwd: process.cwd(),
-      model: "claude-sonnet-5-5",
-    });
+  test.each(["claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5"])(
+    "rejects disabled thinking on %s, which only runs with adaptive thinking",
+    async (model) => {
+      const { queryFactory } = createQueryMock();
+      const client = new ClaudeAgentClient({
+        logger,
+        queryFactory,
+        resolveBinary: async () => "/test/claude/bin",
+      });
+      const session = await client.createSession({
+        provider: "claude",
+        cwd: process.cwd(),
+        model,
+      });
 
-    await expect(session.setThinkingOption?.("off")).rejects.toThrow(
-      "Thinking option 'off' is not available for model 'claude-sonnet-5-5'",
-    );
+      await expect(session.setThinkingOption?.("off")).rejects.toThrow(
+        `Thinking option 'off' is not available for model '${model}'`,
+      );
 
-    await session.close();
-  });
+      await session.close();
+    },
+  );
 
   test("rejects an initial disabled-thinking config for an unsupported model", async () => {
     const { queryFactory } = createQueryMock();
@@ -3453,6 +3827,38 @@ describe("ClaudeAgentClient.listImportableSessions", () => {
     );
   });
 
+  test("keeps task notifications out of import titles and prompt previews", async () => {
+    const fixture = await descriptorFixture(1);
+    try {
+      const user = { type: "user", sessionId: "session-0", cwd: "/errors" };
+      const notification = {
+        ...user,
+        origin: { kind: "task-notification" },
+        message: {
+          content:
+            "<task-notification>\n<task-id>bg-1</task-id>\n<status>completed</status>\n</task-notification>",
+        },
+      };
+      const question = "What does <task-notification> mean?";
+      const records = [
+        notification,
+        { ...user, message: { content: question } },
+        { ...user, message: { content: "Review the patch" } },
+        notification,
+      ];
+      await fs.writeFile(
+        fixture.files[0]!,
+        records.map((record) => JSON.stringify(record)).join("\n"),
+      );
+      const client = new ClaudeAgentClient(fixture.options);
+      await expect(client.listImportableSessions({ limit: 1 })).resolves.toMatchObject([
+        { title: question, firstPromptPreview: question, lastPromptPreview: "Review the patch" },
+      ]);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
   test("uses the latest native custom title and leaves fixture mtimes unchanged", async () => {
     const tmpConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-import-"));
     const previousConfigDir = process.env.CLAUDE_CONFIG_DIR;
@@ -4070,6 +4476,75 @@ describe("ClaudeAgentSession context window usage", () => {
               completed: false,
             },
           ],
+        },
+      });
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("maps a WebSearch result from the structured Output on the SDK user message", async () => {
+    const session = await createSessionForTest();
+    try {
+      await session.translateMessageToEvents({
+        type: "assistant",
+        message: {
+          content: [
+            {
+              type: "tool_use",
+              id: "srvtoolu_web",
+              name: "WebSearch",
+              input: { query: "react native onLayout nativeEvent" },
+            },
+          ],
+        },
+      } as unknown as SDKMessage);
+
+      const events = await session.translateMessageToEvents({
+        type: "user",
+        message: {
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "srvtoolu_web",
+              content:
+                'Web search results for query: "react native onLayout nativeEvent"\n\nLinks: [{"title":"From the text","url":"https://example.com/text"}]',
+            },
+          ],
+        },
+        parent_tool_use_id: null,
+        tool_use_result: {
+          query: "react native onLayout nativeEvent",
+          results: [
+            {
+              tool_use_id: "srvtoolu_01",
+              content: [
+                { title: "Improved width measurement", url: "https://example.com/onlayout" },
+              ],
+            },
+            "Here's what the search found.",
+          ],
+          durationSeconds: 3.1,
+        },
+      } as unknown as SDKMessage);
+
+      const toolCall = events.find(
+        (event) => event.type === "timeline" && event.item.type === "tool_call",
+      );
+      expect(toolCall).toMatchObject({
+        item: {
+          callId: "srvtoolu_web",
+          status: "completed",
+          detail: {
+            type: "search",
+            query: "react native onLayout nativeEvent",
+            toolName: "web_search",
+            webResults: [
+              { title: "Improved width measurement", url: "https://example.com/onlayout" },
+            ],
+            annotations: ["Here's what the search found."],
+            durationSeconds: 3.1,
+          },
         },
       });
     } finally {
@@ -5416,6 +5891,99 @@ describe("ClaudeAgentSession context window usage", () => {
     }
   });
 
+  test("setMode updates cached runtime info and persistence metadata", async () => {
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory: createQueryFactoryForTurns([
+        [{ ...createInitMessage(), permissionMode: "acceptEdits" }, createSuccessResult()],
+      ]),
+      resolveBinary: async () => "/test/claude/bin",
+    });
+    const session = await client.createSession({
+      provider: "claude",
+      cwd: process.cwd(),
+      modeId: "acceptEdits",
+    });
+    try {
+      await collectStreamEvents(session, "initialize");
+      // Prime both caches with the mode before the change.
+      expect((await session.getRuntimeInfo()).modeId).toBe("acceptEdits");
+      expect(session.describePersistence()?.metadata?.modeId).toBe("acceptEdits");
+
+      await session.setMode?.("bypassPermissions");
+
+      expect(await session.getCurrentMode()).toBe("bypassPermissions");
+      expect((await session.getRuntimeInfo()).modeId).toBe("bypassPermissions");
+      expect(session.describePersistence()?.metadata?.modeId).toBe("bypassPermissions");
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("settles the first tool call after a compaction whose summary is synthetic", async () => {
+    // Claude Code 2.1.330 sends the compaction summary as a user message marked isSynthetic
+    // (seen live after /compact), so it is skipped before it can consume the compaction state.
+    const session = await createSessionForTurns([
+      [
+        createCompactingStatus(),
+        createCompactBoundary({ compact_metadata: { trigger: "auto", pre_tokens: 167_000 } }),
+        {
+          type: "user",
+          parent_tool_use_id: null,
+          isSynthetic: true,
+          message: {
+            role: "user",
+            content: "This session is being continued from a previous conversation.",
+          },
+          uuid: "compact-summary-1",
+          session_id: "session-1",
+        },
+        {
+          type: "assistant",
+          parent_tool_use_id: null,
+          message: {
+            role: "assistant",
+            content: [
+              {
+                type: "tool_use",
+                id: "toolu-after-compact",
+                name: "Bash",
+                input: { command: "ls" },
+              },
+            ],
+          },
+          uuid: "assistant-after-compact",
+          session_id: "session-1",
+        },
+        {
+          type: "user",
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: "toolu-after-compact", content: "a.go" }],
+          },
+          uuid: "tool-result-after-compact",
+          session_id: "session-1",
+        },
+        createSuccessResult(),
+      ],
+    ]);
+
+    try {
+      const events = await collectStreamEvents(session, "keep working");
+      const statuses = events.flatMap((event) =>
+        event.type === "timeline" &&
+        event.item.type === "tool_call" &&
+        event.item.callId === "toolu-after-compact"
+          ? [event.item.status]
+          : [],
+      );
+      expect(statuses).toEqual(["running", "completed"]);
+    } finally {
+      await session.close();
+    }
+  });
+
   test("reports the plan mode Claude enters on its own with EnterPlanMode", async () => {
     // Claude Code announces a mode it switched to itself as a status message
     // carrying the new permissionMode, right after the EnterPlanMode tool call.
@@ -5449,6 +6017,7 @@ describe("ClaudeAgentSession context window usage", () => {
         expect.objectContaining({ type: "mode_changed", currentModeId: "plan" }),
       );
       expect(await session.getCurrentMode()).toBe("plan");
+      expect(session.describePersistence()?.metadata?.modeId).toBe("plan");
     } finally {
       await session.close();
     }

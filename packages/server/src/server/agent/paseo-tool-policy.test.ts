@@ -43,17 +43,25 @@ describe("Paseo tool policy", () => {
     expect(isPaseoToolEnabled(policy, "speak")).toBe(true);
   });
 
-  test.each([
-    "list_hosts",
-    "inspect_workspace",
-    "update_workspace",
-    "subscribe_change_request",
-    "unsubscribe_change_request",
-  ])("keeps %s away from role agents and lets users disable it", (tool) => {
-    for (const roleId of ["lead", "peer", "supervisor"] as const) {
-      const granted = applyRolePaseoToolPolicy(roleId, { allowedTools: [tool] });
-      expect(isPaseoToolEnabled(granted, tool)).toBe(false);
-    }
-    expect(isPaseoToolEnabled({ disabledTools: [tool] }, tool)).toBe(false);
-  });
+  test.each(["list_hosts", "inspect_workspace", "update_workspace"])(
+    "keeps %s away from role agents and lets users disable it",
+    (tool) => {
+      for (const roleId of ["lead", "peer", "supervisor"] as const) {
+        const granted = applyRolePaseoToolPolicy(roleId, { allowedTools: [tool] });
+        expect(isPaseoToolEnabled(granted, tool)).toBe(false);
+      }
+      expect(isPaseoToolEnabled({ disabledTools: [tool] }, tool)).toBe(false);
+    },
+  );
+
+  test.each(["subscribe_change_request", "unsubscribe_change_request"])(
+    "grants %s to Leads only and lets users disable it",
+    (tool) => {
+      const grantedTo = (["lead", "peer", "supervisor"] as const).filter((roleId) =>
+        isPaseoToolEnabled(applyRolePaseoToolPolicy(roleId, { allowedTools: [tool] }), tool),
+      );
+      expect(grantedTo).toEqual(["lead"]);
+      expect(isPaseoToolEnabled({ disabledTools: [tool] }, tool)).toBe(false);
+    },
+  );
 });

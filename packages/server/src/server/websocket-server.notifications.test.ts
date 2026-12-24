@@ -55,6 +55,7 @@ vi.mock("./session.js", () => ({
   },
 }));
 
+import { createTestProjectConfigResources } from "./test-utils/session-stubs.js";
 import { VoiceAssistantWebSocketServer } from "./websocket-server.js";
 
 interface WebSocketServerInternals {
@@ -126,12 +127,12 @@ function createServer(
     createStub<pino.Logger>(createLogger()),
     "srv-test",
     createStub<AgentManager>(agentManager),
-    createStub<AgentStorage>({}),
+    createStub<AgentStorage>({ onRecordChange: () => () => {} }),
     createStub<DownloadTokenStore>({}),
     "/tmp/paseo-test",
     createStub<DaemonConfigStore>(daemonConfigStore),
     null,
-    { allowedOrigins: new Set() },
+    { allowedOrigins: new Set(), ...createTestProjectConfigResources() },
     createWorkspaceAutoNameStub(),
     createWorkspaceRuntimeStore(),
     undefined,
@@ -188,6 +189,7 @@ function createSessionWithActivity(
   } | null,
   subscribed = true,
   authorized = true,
+  supportsAgentWorkspace = true,
 ) {
   return {
     getClientActivity: vi.fn(() => activity),
@@ -195,6 +197,7 @@ function createSessionWithActivity(
     supportsForSource: () => false,
     allowsPermission: vi.fn(() => authorized),
     allowsOutbound: vi.fn(() => authorized),
+    supportsAgentWorkspaceForSource: vi.fn(async () => supportsAgentWorkspace),
     subscribesToAgent: vi.fn(async () => subscribed),
   };
 }
@@ -208,7 +211,11 @@ function connectClient(
     appVisible: boolean;
     appVisibilityChangedAt?: Date;
   } | null,
-  options: { subscribed?: boolean; authorized?: boolean } = {},
+  options: {
+    subscribed?: boolean;
+    authorized?: boolean;
+    supportsAgentWorkspace?: boolean;
+  } = {},
 ) {
   const ws = createOpenSocket();
   const delivery = new SessionDelivery(() => {});
@@ -220,6 +227,7 @@ function connectClient(
         activity,
         options.subscribed ?? true,
         options.authorized ?? true,
+        options.supportsAgentWorkspace ?? true,
       ),
       delivery,
       wantsSourceNotification: () => true,
@@ -296,6 +304,29 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
 
     expect(unauthorized.send).not.toHaveBeenCalled();
     expect(pushNotifications.sent).toHaveLength(1);
+  });
+
+  it("does not emit agent_attention_required when session suppresses the agent workspace", async () => {
+    const { server } = createServer();
+    const unsupported = connectClient(
+      server,
+      {
+        deviceType: "web",
+        appVisible: true,
+        focusedAgentId: "agent-1",
+        lastActivityAt: new Date(),
+      },
+      { supportsAgentWorkspace: false },
+    );
+
+    await asInternals<WebSocketServerInternals>(server).broadcastAgentAttention({
+      agentId: "agent-1",
+      provider: "claude",
+      reason: "finished",
+      attentionTimestamp: new Date(),
+    });
+
+    expect(unsupported.send).not.toHaveBeenCalled();
   });
 
   it("uses assistant preview text for push notifications with markdown removed", async () => {

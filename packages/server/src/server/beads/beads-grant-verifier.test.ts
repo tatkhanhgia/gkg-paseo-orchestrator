@@ -95,6 +95,26 @@ describe("mutating Peer Beads grant verifier", () => {
     );
   });
 
+  it("refuses a grant in a workspace that has no project before asking Central", async () => {
+    const status = vi.fn().mockResolvedValue({ available: true, version: "1.2.0" });
+    const get = vi.fn().mockResolvedValue(issue());
+    const verify = createMutatingPeerGrantVerifier({
+      service: { status, get },
+      workspaceRegistry: {
+        get: vi.fn().mockResolvedValue({
+          workspaceId: "workspace-1",
+          projectId: null,
+          archivedAt: null,
+        }),
+      },
+    });
+
+    await expect(
+      verify({ agentId: "peer-agent", roleBinding: roleBinding("mutating") }),
+    ).rejects.toThrow("Workspace workspace-1 has no project");
+    expect(get).not.toHaveBeenCalled();
+  });
+
   it("rejects a closed or mismatched issue receipt", async () => {
     for (const returned of [issue({ status: "closed" }), issue({ id: "ps999-other" })]) {
       const verify = createMutatingPeerGrantVerifier({

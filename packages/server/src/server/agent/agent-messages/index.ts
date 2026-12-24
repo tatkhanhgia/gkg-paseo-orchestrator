@@ -1,5 +1,6 @@
 export {
   formatAgentMessage,
+  getNotificationOnlySourceAgentIds,
   isNotificationOnlyPrompt,
   parseAgentMessage,
   parseAgentMessages,
@@ -9,9 +10,14 @@ export {
   type AgentPromptSource,
 } from "./envelope.js";
 export {
+  AgentMessageWithdrawnError,
   createAgentMessageDelivery,
+  RECIPIENT_CLOSURE_REASONS,
   type AgentMessageDelivery,
+  type AgentMessageRemovalReason,
   type QueuedSenderHooks,
+  type RecipientClosureReason,
+  type RecipientStartupStatus,
 } from "./delivery.js";
 export type { AgentMessageBehavior } from "./guidance.js";
 export {

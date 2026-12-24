@@ -148,7 +148,7 @@ describe("coordinated-delivery", () => {
   });
 
   test("two independent consumer modules sharing one AgentStorage get the identical serialization queue and don't clobber each other's fields", async () => {
-    // finish-notification.ts and coordination-signals.ts each cache
+    // Consumer modules such as coordination-signals.ts each cache
     // createSerializedRecordUpdateQueue(dependencies) behind their OWN
     // per-module WeakMap<AgentStorage, ...>, so each independently calls
     // this factory on its own first use for a given AgentStorage. Before

@@ -188,6 +188,24 @@ export const PASEO_TOOL_MANIFEST = [
     group: "Agents",
   },
   {
+    id: "subscribe_agent",
+    label: "Subscribe to agent",
+    description: "Get notified when another agent settles, errors, needs input, or closes.",
+    group: "Agents",
+  },
+  {
+    id: "unsubscribe_agent",
+    label: "Unsubscribe from agent",
+    description: "Stop receiving notifications about another agent.",
+    group: "Agents",
+  },
+  {
+    id: "list_agent_subscriptions",
+    label: "List agent subscriptions",
+    description: "List the agents you are subscribed to.",
+    group: "Agents",
+  },
+  {
     id: "set_agent_mode",
     label: "Set agent session mode",
     description:

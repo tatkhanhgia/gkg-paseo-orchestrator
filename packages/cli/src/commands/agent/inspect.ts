@@ -5,7 +5,14 @@ import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import type { PolicyOwner } from "@getpaseo/protocol/policy-owner";
 import { shortenHomePath } from "../../utils/paths.js";
 import { connectToDaemon } from "../../utils/client.js";
-import type { CommandOptions, ListResult, OutputSchema, CommandError } from "../../output/index.js";
+import {
+  inspectId,
+  type InspectRow,
+  type CommandOptions,
+  type ListResult,
+  type OutputSchema,
+  type CommandError,
+} from "../../output/index.js";
 import { resolveDisplayModel } from "./display-model.js";
 
 export function addInspectOptions(cmd: Command): Command {
@@ -147,16 +154,10 @@ interface AgentInspect {
   ParentAgentId: string | null;
 }
 
-/** Key-value row for table display */
-interface InspectRow {
-  key: string;
-  value: string;
-}
-
 /** Schema for key-value display with custom serialization for JSON/YAML */
 function createInspectSchema(agent: AgentInspect): OutputSchema<InspectRow> {
   return {
-    idField: "key",
+    idField: inspectId,
     columns: [
       { header: "KEY", field: "key" },
       {
@@ -451,7 +452,7 @@ function formatNotebookGrant(grant: InspectNotebookGrant | null): string {
 /** Convert agent to key-value rows for table display */
 function toInspectRows(agent: AgentInspect): InspectRow[] {
   const rows: InspectRow[] = [
-    { key: "Id", value: agent.Id },
+    { key: "Id", value: agent.Id, isId: true },
     { key: "Name", value: agent.Name },
     { key: "Provider", value: agent.Provider },
     { key: "Role", value: agent.Role ?? "null" },

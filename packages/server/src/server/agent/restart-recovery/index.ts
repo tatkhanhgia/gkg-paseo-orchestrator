@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import type { AgentStorage, StoredAgentRecord } from "../agent-storage.js";
 interface Dependencies {
   storage: AgentStorage;
   settings(): { enabled: boolean; prompt: string };
   eligible(record: StoredAgentRecord): Promise<boolean>;
   dispatch(agentId: string, prompt: string): Promise<unknown>;
+  /** Tells whoever watches the agent that the turn a restart cut will not finish. */
+  interrupted(agentId: string, turnId: string): Promise<unknown>;
   report(agentId: string, error: unknown): void;
 }
 export function createRestartRecovery(deps: Dependencies) {
@@ -14,9 +17,22 @@ export function createRestartRecovery(deps: Dependencies) {
   async function resume(agentId: string) {
     const record = await deps.storage.get(agentId);
     if (!record?.resumeOnStartup) return;
-    await deps.storage.upsert({ ...record, resumeOnStartup: false });
+    // Counts as interrupted until the resume prompt is accepted, so a failure stays visible.
+    await deps.storage.upsert({
+      ...record,
+      resumeOnStartup: false,
+      interruptedTurnId: randomUUID(),
+    });
     if (!deps.settings().enabled || !(await eligible(record))) return;
     await deps.dispatch(agentId, deps.settings().prompt);
+    await deps.storage.setInterruptedTurn(agentId, null);
+  }
+  async function reportCut(agentId: string) {
+    await resuming.get(agentId)?.promise;
+    const turnId = (await deps.storage.get(agentId))?.interruptedTurnId;
+    if (!turnId) return;
+    await deps.interrupted(agentId, turnId);
+    await deps.storage.setInterruptedTurn(agentId, null);
   }
   return {
     /** Choose candidates before anything else reads or repairs persisted running status. */
@@ -27,14 +43,22 @@ export function createRestartRecovery(deps: Dependencies) {
           deps.settings().enabled &&
           (record.resumeOnStartup === true || record.lastStatus === "running") &&
           (await eligible(record));
-        await deps.storage.upsert({
-          ...record,
-          resumeOnStartup: pending,
-          lastStatus:
-            record.lastStatus === "running" || record.lastStatus === "initializing"
-              ? "closed"
-              : record.lastStatus,
-        });
+        const lastStatus =
+          record.lastStatus === "running" || record.lastStatus === "initializing"
+            ? "closed"
+            : record.lastStatus;
+        const cut =
+          !pending && (record.resumeOnStartup === true || record.lastStatus === "running");
+        // Each upsert is an fsync'd atomic write and the daemon does not listen until this loop
+        // ends, so skip records that would not change. Large histories are mostly archived agents.
+        if (Boolean(record.resumeOnStartup) !== pending || record.lastStatus !== lastStatus) {
+          await deps.storage.upsert({
+            ...record,
+            resumeOnStartup: pending,
+            lastStatus,
+            ...(cut ? { interruptedTurnId: randomUUID() } : {}),
+          });
+        }
         if (pending) {
           let resolve!: () => void;
           const promise = new Promise<void>((settle) => {
@@ -48,8 +72,24 @@ export function createRestartRecovery(deps: Dependencies) {
       await deps.storage.flush();
       // Shutdown recovery captures running state once before the daemon exits.
       for (const record of await deps.storage.listAll()) {
-        if (record.lastStatus === "running" && (await eligible(record)))
-          await deps.storage.upsert({ ...record, resumeOnStartup: deps.settings().enabled });
+        if (record.lastStatus !== "running") continue;
+        const resumable = await eligible(record);
+        const resumeOnStartup = resumable && deps.settings().enabled;
+        await deps.storage.upsert({
+          ...record,
+          ...(resumable ? { resumeOnStartup } : {}),
+          ...(resumeOnStartup ? {} : { interruptedTurnId: randomUUID() }),
+        });
+      }
+    },
+    /** Report cut turns that nothing resumed. Call once watches are restored. */
+    async reportInterrupted() {
+      for (const record of await deps.storage.listAll()) {
+        if (!record.interruptedTurnId && !resuming.has(record.id)) continue;
+        const resumePending = resuming.has(record.id);
+        const reported = reportCut(record.id).catch((error) => deps.report(record.id, error));
+        // A provider that is slow to reopen holds back only its own report.
+        if (!resumePending) await reported;
       }
     },
     /** Resume every candidate in the background; a slow provider holds back only its agent. */

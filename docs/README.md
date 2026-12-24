@@ -47,6 +47,7 @@ from the code or external sources.
 | [protocol-compatibility.md](protocol-compatibility.md) | Why app/daemon versions drift, protocol vs feature contract, capability gating, COMPAT tagging |
 | [protocol-validation.md](protocol-validation.md) | zod-aot generated inbound WebSocket validation, patched compiler regressions, schema-purity rules |
 | [connected-hosts.md](connected-hosts.md) | Daemon-owned host registrations, routed SDK scopes, identity and authority boundaries |
+| [mcp-server.md](mcp-server.md) | MCP server for outside clients: `/mcp` on the daemon port, ephemeral tunnel isolation, bearer tokens in SQLite, access presets |
 | [permissions.md](permissions.md) | Semantic daemon permissions, principals, credentials, pairing invitations, and Hub authority |
 | [terminal-performance.md](terminal-performance.md) | Terminal latency pipeline, coalescing/backpressure invariants, benchmark + perf spec usage |
 | [terminal-rendering.md](terminal-rendering.md) | Native terminal view: xterm owns the grid, cluster placement, emoji widths, mixed-direction limits, render regression |

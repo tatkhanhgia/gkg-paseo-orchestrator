@@ -83,8 +83,8 @@ describe("E1 role-overlay counterfactual", () => {
     expect(binding.instructions).toContain("Mandatory Beads Central checkpoint");
     expect(binding.instructions).not.toContain("<paseo-role-skill");
     expect(legacyInlineBytes - currentInstructionBytes).toBeGreaterThan(3_000);
-    expect(leadTools.length).toBeLessThan(38);
-    expect(leadTools).toHaveLength(36);
+    expect(leadTools.length).toBeLessThan(43);
+    expect(leadTools).toHaveLength(41);
     expect(leadTools).toContain("list_profiles");
     expect(leadTools).toEqual(
       expect.arrayContaining([

@@ -8,10 +8,15 @@ import {
   type SpawnOptions,
 } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  ownerRequest,
+  readOwnerEndpointFromHome,
+} from "../../../../server/src/server/test-utils/owner-request";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { test } from "@playwright/test";
 import { WebSocket } from "ws";
 import { withDisabledE2ESpeechEnv } from "./speech-env";
 import { killProcessTree, spawnTsx } from "./spawn-node";
@@ -91,7 +96,16 @@ async function waitForServer(
       );
     }
     try {
-      const serverId = await readServerId(port, identity.paseoHome);
+      // Published fixtures predate owner IPC and expose passwordless TCP.
+      let request: RequestInit = {};
+      if (!published) {
+        const endpoint = readOwnerEndpointFromHome(identity.paseoHome);
+        if (!endpoint) {
+          throw new Error("Waiting for ownerEndpoint in paseo.pid");
+        }
+        request = ownerRequest(endpoint);
+      }
+      const serverId = await readServerId(port, request);
       if (serverId === identity.serverId) {
         if (published) await checkWebSocketUpgrade(port);
         return;
@@ -127,6 +141,7 @@ async function installPublishedServer(input: {
         "Published-version E2E requires npm_execpath from npm. Start it through `npm run test:e2e`.",
       );
     }
+    const installStartedAt = Date.now();
     execFileSync(
       process.execPath,
       [
@@ -139,6 +154,10 @@ async function installPublishedServer(input: {
       ],
       { cwd: publishedPackageRoot, stdio: "ignore" },
     );
+    // The registry download is setup, not behaviour under test: on a loaded runner it can take
+    // most of a 60 s test budget. Give the test back the time the install took.
+    const testInfo = test.info();
+    testInfo.setTimeout(testInfo.timeout + (Date.now() - installStartedAt));
     return publishedPackageRoot;
   } catch (error) {
     if (!input.preserveHome) {
@@ -155,18 +174,9 @@ async function checkWebSocketUpgrade(port: number): Promise<void> {
   socket.close();
 }
 
-/**
- * Reads the server id from the daemon's status route. The route needs a bearer
- * on a password-protected daemon; the daemon accepts the local credential it
- * writes into its home before listening, as the CLI does for local status.
- */
-async function readServerId(port: number, paseoHome: string): Promise<string> {
-  const localCredential = await readFile(path.join(paseoHome, "local-credential"), "utf8").then(
-    (token) => token.trim(),
-    () => null,
-  );
+async function readServerId(port: number, request: RequestInit): Promise<string> {
   const response = await fetch(`http://127.0.0.1:${port}/api/status`, {
-    headers: localCredential ? { authorization: `Bearer ${localCredential}` } : {},
+    ...request,
     signal: AbortSignal.timeout(1_000),
   });
   if (!response.ok) throw new Error(`Status request to port ${port} returned ${response.status}`);
@@ -255,13 +265,15 @@ export async function startIsolatedHostDaemon(
   const spawnDaemon = async (): Promise<ChildProcess> => {
     const spawnOptions: SpawnOptions = {
       cwd: serverDir,
-      env: withDisabledE2ESpeechEnv({
-        ...process.env,
+      env: {
+        ...withDisabledE2ESpeechEnv(process.env),
         ...options.environment,
         PASEO_HOME: paseoHome,
         PASEO_SERVER_ID: serverId,
         PASEO_LISTEN: `127.0.0.1:${port}`,
-        PASEO_CORS_ORIGINS: `http://localhost:${metroPort}`,
+        PASEO_CORS_ORIGINS: options.environment?.PASEO_CORS_ORIGINS
+          ? `http://localhost:${metroPort},${options.environment.PASEO_CORS_ORIGINS}`
+          : `http://localhost:${metroPort}`,
         PASEO_RELAY_ENABLED: options.mutableRelay ? undefined : "0",
         PASEO_BEADS_CENTRAL_SIDECAR: beadsCentralSidecar,
         PASEO_BEADS_CENTRAL_BD_BIN: process.execPath,
@@ -269,7 +281,7 @@ export async function startIsolatedHostDaemon(
         PASEO_BEADS_CENTRAL_SMOKE_ENDPOINT: `http://127.0.0.1:${beadsCentralPort}`,
         PASEO_NODE_ENV: "development",
         NODE_ENV: "development",
-      }),
+      },
       stdio: ["ignore", "ignore", "pipe"],
       detached: false,
     };

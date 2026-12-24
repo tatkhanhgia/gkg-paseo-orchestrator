@@ -15,7 +15,7 @@ import {
   SidebarListBottomInsetsProvider,
   type SidebarListBottomInsets,
 } from "@/components/sidebar/sidebar-list-scroll";
-import { leadingLineGap } from "@/components/sidebar/sidebar-metrics";
+import { leadingLineGap, sidebarMetrics } from "@/components/sidebar/sidebar-metrics";
 import { SidebarCoordinationRow } from "@/components/sidebar/sidebar-nav-rows";
 import { SidebarSectionRule } from "@/components/sidebar/sidebar-section-header";
 import { iconSizeFor } from "@/components/ui/control-geometry";
@@ -32,7 +32,7 @@ import {
   type CoordinationSidebarNavItem,
   type PluginSidebarNavItem,
 } from "@/sidebar-nav";
-import { UsageSidebarRoot } from "@/usage";
+import { UsageSidebarItem, UsageSidebarRoot, useUsageInSidebar } from "@/usage";
 import {
   PhoneFloatingControls,
   phoneFloatingControlsInsets,
@@ -71,6 +71,7 @@ export const PhoneSidebarChrome = memo(function PhoneSidebarChrome({
     () => shownSidebarItems(arrangement.coordination),
     [arrangement.coordination],
   );
+  const isDefaultSidebarView = useIsDefaultSidebarViewShown();
   const plugins = useMemo(() => shownSidebarItems(arrangement.plugins), [arrangement.plugins]);
   const bottomInsets = useMemo<SidebarListBottomInsets>(
     () => (enabled ? phoneFloatingControlsInsets(safeArea.bottom) : NO_BOTTOM_INSETS),
@@ -99,6 +100,7 @@ export const PhoneSidebarChrome = memo(function PhoneSidebarChrome({
           more={arrangement.more}
           actions={actions}
           bottomSafeArea={safeArea.bottom}
+          scrimOverhang={isDefaultSidebarView ? undefined : 0}
         />
       ) : null}
     </UsageSidebarRoot>
@@ -160,8 +162,9 @@ function PhoneHostsButton({
 /**
  * The top line (Paseo lockup on the 16pt left rail and the non-floating display/hosts capsule —
  * plus pointer close button inside the capsule when `showCloseButton` is set — on the right rail),
- * then the coordination rows and the Plugins group, then the rule above the list. The first section bar follows the line as
- * it follows a section.
+ * then the Usage summary strip when enabled in the sidebar, the coordination rows and the Plugins
+ * group, then the rule above the list. The first section bar follows the line as it follows a
+ * section.
  */
 export const PhoneListTopView = memo(function PhoneListTopView({
   coordination,
@@ -180,6 +183,7 @@ export const PhoneListTopView = memo(function PhoneListTopView({
   const glyphSize = useIconButtonChromeGlyphSize("floating", true);
   const showDisplayMenu = useIsDefaultSidebarViewShown();
   const hasCoordination = coordination.length > 0;
+  const { inSidebar: showUsage } = useUsageInSidebar();
   const hasPlugins = plugins.length > 0;
   return (
     <View>
@@ -214,6 +218,11 @@ export const PhoneListTopView = memo(function PhoneListTopView({
           </FloatingCapsule>
         </View>
       </View>
+      {showUsage ? (
+        <View style={styles.usageStrip}>
+          <UsageSidebarItem />
+        </View>
+      ) : null}
       {hasCoordination ? (
         <View>
           {coordination.map((item) => (
@@ -260,5 +269,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   topCapsule: {
     flexShrink: 0,
+  },
+  usageStrip: {
+    paddingHorizontal: theme.spacing[2],
+    paddingTop: theme.spacing[1],
+    paddingBottom: sidebarMetrics(theme.fontSize.base).itemGap,
   },
 }));

@@ -18,6 +18,7 @@ const TRUSTED_SEMBLE_PREPARE_SCRIPT = [
   "from semble.index.dense import load_model",
   "load_model()",
 ].join("\n");
+const PASEO_MCP_PATHNAMES = new Set(["/_internal/mcp/agents", "/mcp/agents"]);
 const runtimePaseoMcpServers = new WeakSet<object>();
 const runtimeTrustedSembleMcpServers = new WeakSet<object>();
 
@@ -224,7 +225,7 @@ export function withRuntimePaseoMcpServer(params: {
   mcpRuntimeId?: string;
   /**
    * Per-agent capability token authenticating the injected connection to the
-   * daemon's `/mcp/agents` endpoint and binding the caller identity server-side.
+   * daemon's `/_internal/mcp/agents` endpoint and binding the caller identity server-side.
    */
   mcpAuthToken: string | null;
 }): AgentSessionConfig {
@@ -247,32 +248,35 @@ export function withRuntimePaseoMcpServer(params: {
   };
   runtimePaseoMcpServers.add(runtimeServer);
 
-  const existingPreapprovals = storedConfig.toolPolicy?.preapproved ?? [];
-  const preapprovedTools = Array.from(new Set(params.preapprovedTools ?? []));
-  const paseoPreapprovals = preapprovedTools
+  const granted = withPaseoToolPreapprovals(storedConfig, params.preapprovedTools);
+  return {
+    ...granted,
+    mcpServers: {
+      [PASEO_MCP_SERVER_NAME]: runtimeServer,
+      ...storedConfig.mcpServers,
+    },
+  };
+}
+
+/** Lets a provider run these daemon-owned Paseo tools without asking a second time. */
+export function withPaseoToolPreapprovals(
+  config: AgentSessionConfig,
+  tools: readonly string[] | undefined,
+): AgentSessionConfig {
+  const existing = config.toolPolicy?.preapproved ?? [];
+  const added = Array.from(new Set(tools ?? []))
     .filter(
       (tool) =>
-        !existingPreapprovals.some(
+        !existing.some(
           (grant) =>
             grant.kind === "mcp" && grant.server === PASEO_MCP_SERVER_NAME && grant.tool === tool,
         ),
     )
     .map((tool) => ({ kind: "mcp" as const, server: PASEO_MCP_SERVER_NAME, tool }));
-
+  if (added.length === 0) return config;
   return {
-    ...storedConfig,
-    ...(paseoPreapprovals.length > 0
-      ? {
-          toolPolicy: {
-            ...storedConfig.toolPolicy,
-            preapproved: [...existingPreapprovals, ...paseoPreapprovals],
-          },
-        }
-      : {}),
-    mcpServers: {
-      [PASEO_MCP_SERVER_NAME]: runtimeServer,
-      ...storedConfig.mcpServers,
-    },
+    ...config,
+    toolPolicy: { ...config.toolPolicy, preapproved: [...existing, ...added] },
   };
 }
 
@@ -371,7 +375,7 @@ function isLocalAgentMcpServer(config: McpServerConfig): boolean {
     const url = new URL(config.url);
     const isLoopback =
       url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]";
-    return isLoopback && url.pathname === "/mcp/agents";
+    return isLoopback && PASEO_MCP_PATHNAMES.has(url.pathname);
   } catch {
     return false;
   }

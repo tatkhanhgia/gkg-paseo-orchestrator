@@ -147,6 +147,7 @@ async function resolveCaller(
   if (!workspace || workspace.archivedAt) {
     throw new Error(`Workspace ${agent.workspaceId} is unavailable or archived`);
   }
+  if (!workspace.projectId) throw new Error(`Workspace ${agent.workspaceId} has no project`);
   const project = await options.projectRegistry.get(workspace.projectId);
   if (!project || project.archivedAt) {
     throw new Error(`Project ${workspace.projectId} is unavailable or archived`);

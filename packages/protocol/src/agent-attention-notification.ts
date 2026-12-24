@@ -181,7 +181,7 @@ export function findLatestPermissionRequest(
   return latest;
 }
 
-function resolveAgentAttentionTitle(
+export function resolveAgentAttentionTitle(
   reason: AgentAttentionReason,
   category?: AgentAttentionNotificationCategory,
 ): string {

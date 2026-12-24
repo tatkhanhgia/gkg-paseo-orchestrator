@@ -180,7 +180,7 @@ class RoomChatServiceFake {
 }
 
 function createAuthoritativeWorkspaceRegistry(
-  records: Record<string, { projectId: string; archivedAt: string | null }> = {
+  records: Record<string, { projectId: string | null; archivedAt: string | null }> = {
     "workspace-room": { projectId: "project-room", archivedAt: null },
   },
 ) {
@@ -351,22 +351,34 @@ describe("Paseo room tools", () => {
     expect(chatService.created).toEqual([]);
   });
 
-  test("fails closed instead of creating a room when the caller's workspace is archived", async () => {
-    const chatService = new RoomChatServiceFake();
-    const lead = createCatalog({
-      callerAgentId: "agent-caller",
-      roleId: "lead",
-      chatService,
-      workspaceRegistry: createAuthoritativeWorkspaceRegistry({
-        "workspace-room": { projectId: "project-room", archivedAt: "2026-08-01T00:00:00.000Z" },
-      }),
-    });
+  test.each([
+    {
+      state: "archived",
+      record: { projectId: "project-room", archivedAt: "2026-08-01T00:00:00.000Z" },
+      error: "Caller workspace 'workspace-room' is unavailable or archived",
+    },
+    {
+      state: "without a project",
+      record: { projectId: null, archivedAt: null },
+      error: "Caller workspace 'workspace-room' has no project",
+    },
+  ])(
+    "fails closed instead of creating a room when the caller's workspace is $state",
+    async ({ record, error }) => {
+      const chatService = new RoomChatServiceFake();
+      const lead = createCatalog({
+        callerAgentId: "agent-caller",
+        roleId: "lead",
+        chatService,
+        workspaceRegistry: createAuthoritativeWorkspaceRegistry({ "workspace-room": record }),
+      });
 
-    await expect(lead.executeTool("create_room", { name: "council-case" })).rejects.toThrow(
-      "Caller workspace 'workspace-room' is unavailable or archived",
-    );
-    expect(chatService.created).toEqual([]);
-  });
+      await expect(lead.executeTool("create_room", { name: "council-case" })).rejects.toThrow(
+        error,
+      );
+      expect(chatService.created).toEqual([]);
+    },
+  );
 
   test("fails closed instead of starting a Council when the caller's workspace does not resolve", async () => {
     const chatService = new RoomChatServiceFake();

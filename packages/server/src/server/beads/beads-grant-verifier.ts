@@ -36,12 +36,16 @@ export function createMutatingPeerGrantVerifier(
     if (!workspace || workspace.archivedAt) {
       throw new Error(`Workspace ${assignment.receipt.workspaceId} is unavailable or archived`);
     }
+    const { projectId } = workspace;
+    if (!projectId) {
+      throw new Error(`Workspace ${assignment.receipt.workspaceId} has no project`);
+    }
     const status = await dependencies.service.status();
     if (!status.available) {
       throw new Error(status.reason ?? `Beads Central ${status.version} is unavailable`);
     }
     const context = {
-      projectId: workspace.projectId,
+      projectId,
       actor: beadsActorForAgent(input.agentId),
     };
     try {

@@ -1,3 +1,4 @@
+import { resolveAgentTitle } from "./agent-projections.js";
 import {
   prepareAgentMessage,
   type AgentMessageDelivery,
@@ -36,6 +37,9 @@ export class AgentTurnBusyError extends Error {}
 /** The turn a steer targeted ended or changed before the provider took the steer. */
 export class AgentTurnChangedError extends Error {}
 
+/** The agent's provider has no such session mode, so no retry can succeed. */
+export class AgentModeUnavailableError extends Error {}
+
 /** The provider took a queued prompt and then refused to start a turn with it. */
 export class AgentTurnStartRejectedError extends Error {}
 
@@ -53,8 +57,6 @@ export interface StartAgentRunOptions {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** Publish canonical prompt before turn_started and gate start settlement on prompt publication. */
-  publishPromptBeforeTurnStart?: boolean;
   /** Ask the provider to deny permissions blocking this steer. */
   clearPendingPermissions?: boolean;
   /** Exclusive switch reservation token handed off from `switchAgentProvider` into `streamAgent`. */
@@ -65,20 +67,18 @@ function toSubmissionOptions(
   runOptions: AgentRunOptions | undefined,
   uploadedImages: readonly UploadedImage[] | undefined,
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>,
-  publishPromptBeforeTurnStart?: boolean,
 ): AgentPromptSubmissionOptions | undefined {
   const hasImages = Boolean(uploadedImages && uploadedImages.length > 0);
   const hasPerMessageImages = Boolean(
     uploadedImagesByMessageId && uploadedImagesByMessageId.size > 0,
   );
-  if (!hasImages && !hasPerMessageImages && !publishPromptBeforeTurnStart) {
+  if (!hasImages && !hasPerMessageImages) {
     return runOptions;
   }
   return {
     ...runOptions,
     ...(hasImages ? { uploadedImages } : {}),
     ...(hasPerMessageImages ? { uploadedImagesByMessageId } : {}),
-    ...(publishPromptBeforeTurnStart ? { publishPromptBeforeTurnStart: true } : {}),
   };
 }
 
@@ -110,7 +110,6 @@ async function steerOrReplaceActiveRun(
     options.runOptions,
     options.uploadedImages,
     options.uploadedImagesByMessageId,
-    options.publishPromptBeforeTurnStart,
   );
   const steerOptions =
     submissionOptions || options.clearPendingPermissions || options.replaceRunning === false
@@ -152,7 +151,6 @@ async function startOrReplaceRun(
     options?.runOptions,
     options?.uploadedImages,
     options?.uploadedImagesByMessageId,
-    options?.publishPromptBeforeTurnStart,
   );
   const replaced = Boolean(options?.replaceRunning && agentManager.hasInFlightRun(agentId));
   const iterator = replaced
@@ -364,8 +362,6 @@ export interface SendPromptToAgentParams {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** Publish canonical prompt before turn_started and gate start settlement on prompt publication. */
-  publishPromptBeforeTurnStart?: boolean;
   source?: AgentPromptSource;
   messageId?: string;
   activeTurnBehavior?: ActiveTurnBehavior;
@@ -383,8 +379,6 @@ export interface SendPromptToAgentParams {
    * false for safe-boundary delivery. An idle-only send never replaces.
    */
   replaceRunning?: boolean;
-  /** Wait until the shared provider-start boundary has accepted or rejected the run. */
-  waitForRunStart?: boolean;
   /** See {@link StartAgentRunOptions.clearPendingPermissions}. */
   clearPendingPermissions?: boolean;
   logger: Logger;
@@ -397,8 +391,6 @@ export interface SendDirectPromptParams extends SendPromptToAgentParams {
   text?: string;
   /** Raw message attachments when the caller has them, used if queueing behind a boundary. */
   attachments?: readonly AgentAttachment[];
-  /** Lazy attachment persistence invoked only when a direct prompt is queued behind a boundary. */
-  resolveAttachments?: () => Promise<AgentAttachment[]>;
   /** The sender's identity for retries of `messageId` when queued behind a boundary. */
   fingerprint?: string;
   /** Resumes a turn the daemon's restart cut off, so queued messages stay behind it. */
@@ -483,15 +475,23 @@ function createStartAbortError(reason: unknown): Error {
   return Object.assign(new Error(message), { name: "AbortError" });
 }
 
+export async function resolveLocalSenderTitle(
+  agentId: string,
+  manager: Pick<AgentManager, "getAgent">,
+  storage: AgentStorage,
+): Promise<string | undefined> {
+  return (
+    resolveAgentTitle(await storage.get(agentId), manager.getAgent(agentId))?.trim() || undefined
+  );
+}
+
 async function resolvePromptSource(
   source: AgentPromptSource | undefined,
   manager: Pick<AgentManager, "getAgent">,
   storage: AgentStorage,
 ): Promise<AgentPromptSource | undefined> {
   if (!source || source.kind === "change-request-update" || source.title) return source;
-  const title = (
-    manager.getAgent(source.agentId)?.config.title ?? (await storage.get(source.agentId))?.title
-  )?.trim();
+  const title = await resolveLocalSenderTitle(source.agentId, manager, storage);
   return title ? { ...source, title } : source;
 }
 
@@ -512,24 +512,14 @@ async function resolvePromptSource(
 export async function sendPromptToAgent(
   params: SendDirectPromptParams,
 ): Promise<SendDirectPromptResult> {
-  const {
-    agentMessages,
-    source,
-    messageId,
-    text,
-    attachments,
-    resolveAttachments,
-    fingerprint,
-    resumesTurn,
-    ...send
-  } = params;
+  const { agentMessages, source, messageId, text, attachments, fingerprint, resumesTurn, ...send } =
+    params;
   return agentMessages.sendDirect(
     {
       recipientId: params.agentId,
       prompt: params.prompt,
       text,
       attachments,
-      resolveAttachments,
       uploadedImages: params.uploadedImages,
       source: await resolvePromptSource(source, params.agentManager, params.agentStorage),
       messageId,
@@ -592,41 +582,30 @@ export async function sendPreparedPromptToAgent(
     throw new AgentTurnBusyError(`Agent ${params.agentId} is running`);
   }
   if (params.sessionMode) {
-    await params.agentManager.setAgentMode(params.agentId, params.sessionMode);
+    try {
+      await params.agentManager.setAgentMode(params.agentId, params.sessionMode);
+    } catch (error) {
+      // The provider refused the mode. If the session does not list it, no retry can succeed.
+      params.agentManager.assertModeAvailable(params.agentId, params.sessionMode);
+      throw error;
+    }
   }
 
   await params.beforeDispatch?.();
   if (!params.idleOnly && params.admit?.() === false) {
     throw new Error("Queued agent message was withdrawn");
   }
-  const dispatchResult = await startAgentRun(
-    params.agentManager,
-    params.agentId,
-    params.prompt,
-    params.logger,
-    {
-      replaceRunning: !params.idleOnly && (params.replaceRunning ?? true),
-      idleOnly: params.idleOnly,
-      admit: params.admit,
-      onDispatch: params.onDispatch,
-      activeTurnBehavior: params.activeTurnBehavior,
-      clearPendingPermissions: params.clearPendingPermissions,
-      runOptions: params.runOptions,
-      uploadedImages: params.uploadedImages,
-      uploadedImagesByMessageId: params.uploadedImagesByMessageId,
-      publishPromptBeforeTurnStart: params.publishPromptBeforeTurnStart,
-    },
-  );
-
-  if (params.waitForRunStart && dispatchResult.disposition === "turn_started") {
-    await waitForAgentRunStartWithTimeout(
-      params.agentManager,
-      params.agentId,
-      dispatchResult.started,
-    );
-  }
-
-  return dispatchResult;
+  return await startAgentRun(params.agentManager, params.agentId, params.prompt, params.logger, {
+    replaceRunning: !params.idleOnly && (params.replaceRunning ?? true),
+    idleOnly: params.idleOnly,
+    admit: params.admit,
+    onDispatch: params.onDispatch,
+    activeTurnBehavior: params.activeTurnBehavior,
+    clearPendingPermissions: params.clearPendingPermissions,
+    runOptions: params.runOptions,
+    uploadedImages: params.uploadedImages,
+    uploadedImagesByMessageId: params.uploadedImagesByMessageId,
+  });
 }
 
 export async function startCreatedAgentInitialPrompt(
@@ -671,15 +650,3 @@ export async function startCreatedAgentInitialPrompt(
   }
   return refreshedSnapshot;
 }
-
-// The non-durable RAM-only finish-notification subscription that used to
-// live here (torn down before a failed send could retry; missed a child
-// that finished before the subscribe call landed) has been replaced by the
-// durable, run-correlated implementation in finish-notification.ts. This is
-// a value re-export, not a fresh implementation, so existing call sites
-// (paseo-tools.ts, create-agent/create.ts) keep resolving `setupFinishNotification`
-// from this module without change.
-export {
-  setupFinishNotification,
-  type SetupFinishNotificationParams,
-} from "./finish-notification.js";
