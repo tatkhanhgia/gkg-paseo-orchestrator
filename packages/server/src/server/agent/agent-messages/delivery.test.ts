@@ -1000,6 +1000,7 @@ function createRecipient(
     running?: boolean;
     canSteer?: boolean;
     outOfBand?: (prompt: AgentPromptInput) => boolean;
+    onError?: (error: unknown) => void;
   } = {},
 ) {
   const clock = createClock();
@@ -1049,9 +1050,11 @@ function createRecipient(
       await providerAnswer;
       return "turn_started";
     },
-    onError: (error) => {
-      throw error;
-    },
+    onError:
+      options.onError ??
+      ((error) => {
+        throw error;
+      }),
   });
   const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
   let next = 0;
@@ -1066,6 +1069,7 @@ function createRecipient(
       activeTurnBehavior: "queue" | "steer" | "interrupt",
       messageId = `m${next++}`,
       agentId = "sender",
+      authorize?: () => void,
     ) {
       return delivery.enqueue({
         recipientId: "recipient",
@@ -1073,6 +1077,7 @@ function createRecipient(
         messageId,
         prompt: messageId,
         activeTurnBehavior,
+        authorize,
       }).messageId;
     },
     /** The manager waits, as it does for a turn that is still starting, before it admits a prompt. */
@@ -1922,5 +1927,108 @@ test("held messages stay held when the message that reopened the queue is withdr
   expect(recipient.delivery.hasPending("recipient")).toBe(false);
 
   expect((await recipient.person("continue", "person-1")).ids).toEqual(["older", "person-1"]);
+  await recipient.delivery.close();
+});
+
+/** A sender whose authority can be taken away between admission and delivery. */
+function revocableSender() {
+  const refusal = new Error("authority revoked");
+  let revoked = false;
+  return {
+    refusal,
+    revoke() {
+      revoked = true;
+    },
+    authorize() {
+      if (revoked) throw refusal;
+    },
+  };
+}
+
+type Recipient = ReturnType<typeof createRecipient>;
+
+test.each([
+  [
+    "when the turn ends",
+    async (recipient: Recipient) => {
+      await recipient.endTurn();
+      await recipient.tick();
+    },
+    ["kept"],
+  ],
+  [
+    "when shutdown drains the queue",
+    (recipient: Recipient) => recipient.delivery.close(),
+    ["kept"],
+  ],
+  [
+    "when a person's prompt takes the queue along",
+    (recipient: Recipient) => recipient.person("continue", "person-1"),
+    ["kept", "person-1"],
+  ],
+] as const)(
+  "a message whose sender lost authority is refused %s, and the rest still go",
+  async (_when, release, received) => {
+    const errors: unknown[] = [];
+    const recipient = createRecipient({ onError: (error) => errors.push(error) });
+    const sender = revocableSender();
+    recipient.send("queue", "refused", "lead", sender.authorize);
+    recipient.send("queue", "kept");
+    sender.revoke();
+
+    await release(recipient);
+    await recipient.settle();
+
+    expect(recipient.received).toEqual(received);
+    expect(errors).toEqual([sender.refusal]);
+    await recipient.delivery.close();
+  },
+);
+
+test("authority lost while a batch waits for admission still keeps that message out", async () => {
+  const errors: unknown[] = [];
+  const recipient = createRecipient({ running: false, onError: (error) => errors.push(error) });
+  const sender = revocableSender();
+  const admission = recipient.holdAdmission();
+  recipient.send("queue", "refused", "lead", sender.authorize);
+  recipient.send("queue", "kept");
+  await recipient.tick();
+
+  sender.revoke();
+  await admission.release();
+
+  expect(recipient.received).toEqual(["kept"]);
+  expect(errors).toEqual([sender.refusal]);
+  await recipient.delivery.close();
+});
+
+test("a refused steer does not push the messages queued before it into the running turn", async () => {
+  const recipient = createRecipient({ onError: () => {} });
+  const sender = revocableSender();
+  sender.revoke();
+  recipient.send("queue", "waiting");
+  recipient.send("steer", "refused", "lead", sender.authorize);
+  await recipient.settle();
+  expect(recipient.sent).toEqual([]);
+
+  await recipient.endTurn();
+  await recipient.tick();
+  expect(recipient.received).toEqual(["waiting"]);
+  await recipient.delivery.close();
+});
+
+test("a command from a sender without authority is not offered beside the turn", async () => {
+  const offered: string[] = [];
+  const recipient = createRecipient({
+    outOfBand: (prompt) => offered.push(String(prompt)) > 0,
+    onError: () => {},
+  });
+  const sender = revocableSender();
+  sender.revoke();
+  recipient.send("queue", "/goal pause", "lead", sender.authorize);
+
+  await recipient.tick();
+
+  expect(offered).toEqual([]);
   await recipient.delivery.close();
 });

@@ -24,6 +24,7 @@ import { createTestLogger } from "../../test-utils/test-logger.js";
 import { createAgentMcpServer as createAgentMcpServerWithDependencies } from "./mcp-server.js";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { ensureAgentLoaded } from "./agent-loading.js";
+import { prepareLeadHandoff, transitionLeadHandoff } from "./lead-handoffs.js";
 import { AgentManager, type ManagedAgent } from "./agent-manager.js";
 import { AgentStorage, type StoredAgentRecord } from "./agent-storage.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
@@ -359,6 +360,7 @@ function buildAgentManagerSpies() {
 function buildAgentStorageSpies() {
   return {
     get: vi.fn().mockResolvedValue(null),
+    getCached: vi.fn().mockReturnValue(null),
     setTitle: vi.fn().mockResolvedValue(undefined),
     upsert: vi.fn().mockResolvedValue(undefined),
     applySnapshot: vi.fn(),
@@ -671,9 +673,11 @@ function createTestRoleBinding(
   };
 }
 
-function mockStoredAgentRecords(get: AgentStorageSpies["get"], records: StoredAgentRecord[]): void {
+/** Returns the cached-record lookup for tests that also need `getCached`. */
+function mockStoredAgentRecords(get: AgentStorageSpies["get"], records: StoredAgentRecord[]) {
   const recordsById = new Map(records.map((record) => [record.id, record]));
   get.mockImplementation(async (agentId: string) => recordsById.get(agentId) ?? null);
+  return (agentId: string) => recordsById.get(agentId) ?? null;
 }
 
 // The real AgentManager persists a record for every agent it creates, and create_agent
@@ -5889,6 +5893,117 @@ describe("send_agent_prompt MCP tool", () => {
   );
 
   it.each([
+    { released: true, delivered: ["From the bystander"] },
+    { released: false, delivered: ["From the old Lead", "From the bystander"] },
+  ])(
+    "delivers a Lead's queued message only while it holds its write lease (released: $released)",
+    async ({ released, delivered }) => {
+      const workdir = await mkdtemp(join(tmpdir(), "mcp-send-released-"));
+      const storage = new AgentStorage(join(workdir, "agents"), logger);
+      const client = new HeldTurnAgentClient("codex", true);
+      const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+      try {
+        const config = { provider: "codex", cwd: existingCwd } as const;
+        // A live role binding, so every snapshot the manager persists keeps it.
+        const createBound = async (roleId: PaseoRoleId, labels: Record<string, string> = {}) => {
+          const { id } = await manager.createAgent(config, undefined, {
+            workspaceId: "wks_parent",
+            labels,
+          });
+          const live = (Reflect.get(manager, "agents") as Map<string, ManagedAgent>).get(id)!;
+          live.roleBinding = createTestRoleBinding(roleId);
+          await storage.applySnapshot(live);
+          return id;
+        };
+        const oldLead = await createBound("lead");
+        const newLead = await createBound("lead");
+        const peer = await createBound("peer", { [PARENT_AGENT_ID_LABEL]: oldLead });
+        const bystander = await manager.createAgent(config, undefined, {
+          workspaceId: "wks_parent",
+        });
+        const options = {
+          agentManager: manager,
+          agentStorage: storage,
+          providerSnapshotManager: createOpenCodeManager().manager,
+          logger,
+        };
+        const leadServer = await createAgentMcpServer({ ...options, callerAgentId: oldLead });
+        const bystanderServer = await createAgentMcpServer(
+          { ...options, callerAgentId: bystander.id },
+          undefined,
+          undefined,
+          leadServer,
+        );
+        const send = (
+          server: typeof leadServer,
+          prompt: string,
+          { notifyOnFinish = false, awaitDispatch = false } = {},
+        ) =>
+          invokeToolWithParsedInput(
+            registeredTool(server, "send_agent_prompt"),
+            { agentId: peer, prompt, notifyOnFinish, background: true },
+            awaitDispatch,
+          );
+        await send(bystanderServer, "Original work", { awaitDispatch: true });
+        const session = client.sessions[2]!;
+        await send(leadServer, "From the old Lead", { notifyOnFinish: true });
+        await send(bystanderServer, "From the bystander");
+        expect((await storage.get(peer))?.finishNotificationWatches).toMatchObject([
+          { status: "active" },
+        ]);
+
+        const dependencies = {
+          agentStorage: storage,
+          hasInFlightRun: () => false,
+          closePredecessorRuntime: (id: string) => manager.closeAgent(id),
+        };
+        const packet = await prepareLeadHandoff(dependencies, {
+          predecessorAgentId: oldLead,
+          proposedSuccessorAgentId: newLead,
+          currentWriteOwnerAgentId: oldLead,
+          objective: "Transfer bounded ownership",
+          scope: ["src/**"],
+          currentState: "Ready",
+          decisions: [],
+          failedApproaches: [],
+          successfulPatterns: [],
+          evidenceIndex: [],
+          activeRisksAndBlockers: [],
+          exactResumePoint: "Resume",
+          stopCondition: "Stop",
+        });
+        const transitions = [
+          ["successor_authorized", null],
+          ["successor_acknowledged", newLead],
+          ["predecessor_released", null],
+        ] as const;
+        for (const [transition, actorAgentId] of transitions.slice(0, released ? 3 : 2)) {
+          await transitionLeadHandoff(dependencies, {
+            predecessorAgentId: oldLead,
+            successorAgentId: newLead,
+            handoffId: packet.id,
+            transition,
+            actorAgentId,
+            note: transition,
+          });
+        }
+        session.finishTurn();
+
+        await vi.waitFor(() => expect(session.prompts).toHaveLength(2));
+        const next = JSON.stringify(session.prompts[1]);
+        expect(next.match(/From the (old Lead|bystander)/g)).toEqual(delivered);
+        await vi.waitFor(async () =>
+          expect((await storage.get(peer))?.finishNotificationWatches).toMatchObject([
+            { status: released ? "stopped" : "active" },
+          ]),
+        );
+      } finally {
+        await removeAgentStateDir(manager, storage, workdir);
+      }
+    },
+  );
+
+  it.each([
     { activeTurnBehavior: "interrupt", history: "closed" },
     { activeTurnBehavior: "steer", history: "closed" },
     { activeTurnBehavior: "queue", history: "closed" },
@@ -6218,7 +6333,7 @@ describe("send_agent_prompt MCP tool", () => {
       if (agentId === child.id) return child;
       return null;
     });
-    mockStoredAgentRecords(spies.agentStorage.get, [
+    const cached = mockStoredAgentRecords(spies.agentStorage.get, [
       createActiveStoredRecord({
         id: caller.id,
         cwd: caller.cwd,
@@ -6233,6 +6348,7 @@ describe("send_agent_prompt MCP tool", () => {
         roleBinding: child.roleBinding,
       }),
     ]);
+    spies.agentStorage.getCached.mockImplementation(cached);
     const server = await createAgentMcpServer({
       agentManager,
       agentStorage,
@@ -6274,7 +6390,7 @@ describe("send_agent_prompt MCP tool", () => {
       if (agentId === child.id) return child;
       return null;
     });
-    mockStoredAgentRecords(spies.agentStorage.get, [
+    const cached = mockStoredAgentRecords(spies.agentStorage.get, [
       createActiveStoredRecord({
         id: caller.id,
         cwd: caller.cwd,
@@ -6289,6 +6405,7 @@ describe("send_agent_prompt MCP tool", () => {
         roleBinding: child.roleBinding,
       }),
     ]);
+    spies.agentStorage.getCached.mockImplementation(cached);
     const server = await createAgentMcpServer({
       agentManager,
       agentStorage,

@@ -1053,13 +1053,13 @@ function assertRoleBoundCreateAuthorized(
   throw new Error(`Role-bound ${callerRole} agents cannot use create_agent`);
 }
 
-async function assertRoleBoundPromptAuthorized(input: {
-  agentStorage: AgentStorage;
+function assertRoleBoundPromptAuthorized(input: {
   caller: StoredAgentRecord;
   callerAgentId: string;
+  target: StoredAgentRecord | null;
   targetAgentId: string;
-}): Promise<void> {
-  const target = await input.agentStorage.get(input.targetAgentId);
+}): void {
+  const { target } = input;
   if (!target) {
     throw new Error(`Target agent ${input.targetAgentId} is unavailable in durable storage`);
   }
@@ -1129,12 +1129,34 @@ async function assertAgentScopedRoleTopologyAuthorized(params: {
     }
     return;
   }
-  await assertRoleBoundPromptAuthorized({
-    agentStorage: params.agentStorage,
+  assertRoleBoundPromptAuthorized({
     caller,
     callerAgentId: params.callerAgentId,
+    target: await params.agentStorage.get(params.action.targetAgentId),
     targetAgentId: params.action.targetAgentId,
   });
+}
+
+/**
+ * A queued message is handed over after the tool call returns, so delivery asks again whether its
+ * role-bound sender may still send it. It reads the storage cache: the answer must be synchronous.
+ */
+async function queuedSenderAuthorization(
+  agentStorage: AgentStorage,
+  callerAgentId: string,
+  targetAgentId: string,
+): Promise<(() => void) | undefined> {
+  if (!(await agentStorage.get(callerAgentId))?.roleBinding) return undefined;
+  return () => {
+    const caller = agentStorage.getCached(callerAgentId);
+    if (!caller) {
+      throw new Error(`Caller agent ${callerAgentId} is unavailable in durable storage`);
+    }
+    // A released write lease changes no role or parent label, so the topology alone would pass.
+    assertAgentPromptLease(caller);
+    const target = agentStorage.getCached(targetAgentId);
+    assertRoleBoundPromptAuthorized({ caller, callerAgentId, target, targetAgentId });
+  };
 }
 
 function policyOwnersMatch(left: PolicyOwner, right: PolicyOwner): boolean {
@@ -5098,7 +5120,9 @@ function createToolCatalog(
           try {
             // Delivery checks the lease again; this keeps the caller's rejection synchronous.
             assertAgentPromptLease(await agentStorage.get(agentId));
+            const authorize = await queuedSenderAuthorization(agentStorage, callerAgentId, agentId);
             return agentMessages().enqueue({
+              authorize,
               recipientId: agentId,
               prompt,
               source: {

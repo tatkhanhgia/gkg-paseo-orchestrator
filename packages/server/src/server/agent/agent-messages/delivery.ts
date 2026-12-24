@@ -24,6 +24,8 @@ interface Message {
   clearPendingPermissions?: boolean;
   /** Absent: queue. */
   activeTurnBehavior?: AgentMessageBehavior;
+  /** Throws once the sender may no longer send this; asked again before it is handed over. */
+  authorize?: () => void;
   beforeDispatch?: () => void;
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
 }
@@ -146,6 +148,7 @@ export interface AgentMessageDelivery {
 
 const isQueued = (message: Admitted): boolean => message.state === "queued";
 const isWithdrawn = (message: Admitted): boolean => message.state === "withdrawn";
+const isRejected = (message: Admitted): boolean => message.state === "rejected";
 const isUrgent = (message: Admitted): boolean => isQueued(message) && message.urgency !== null;
 const isOfferable = (message: Admitted): boolean =>
   isQueued(message) && !message.outOfBandDeclined && message.sessionMode === undefined;
@@ -232,6 +235,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       idleOnly,
       admit() {
         if (messages.some(isWithdrawn) || stopped()) return false;
+        // The last synchronous point before the provider takes the prompt.
+        if (messages.filter(isPermitted).length < messages.length) return false;
         for (const message of messages) message.state = "claimed";
         return true;
       },
@@ -288,6 +293,22 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     message.reject(error);
   }
 
+  /** Refuses a message whose sender lost the authority to send it, before anything acts for it. */
+  function isPermitted(message: Admitted): boolean {
+    if (isRejected(message)) return false;
+    try {
+      message.authorize?.();
+      return true;
+    } catch (error) {
+      fail(message, error);
+      dependencies.onError(
+        error,
+        requestFor(message.recipientId, [message], true, () => false),
+      );
+      return false;
+    }
+  }
+
   /** One operation per recipient at a time, whether the queue or a person started it. */
   function run(recipientId: string, operation: () => Promise<void>): void {
     const previous = releasing.get(recipientId) ?? Promise.resolve();
@@ -310,6 +331,14 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     inbox.cancelTimer = schedule(QUIET_MS, () => attempt(recipientId));
   }
 
+  /** What of the batch still goes out now. */
+  function sendable(batch: Admitted[], idleOnly: boolean): Admitted[] {
+    const messages = batch.filter((message) => isQueued(message) && isPermitted(message));
+    // A refused steer or interrupt releases nothing: what queued before it waits for the turn end.
+    const lostRelease = batch.some((message) => isRejected(message) && message.urgency !== null);
+    return lostRelease && !idleOnly && !closed && !messages.some(isUrgent) ? [] : messages;
+  }
+
   /** Dispatch one batch. A batch that finds the recipient stopped, or busy when idle-only, stays queued. */
   async function deliver(
     recipientId: string,
@@ -318,7 +347,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     stopped: () => boolean,
   ): Promise<void> {
     for (;;) {
-      const messages = batch.filter(isQueued);
+      const messages = sendable(batch, idleOnly);
       if (!messages.length) return;
       const request = requestFor(recipientId, messages, idleOnly && !closed, stopped);
       try {
@@ -340,8 +369,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
           handBack(messages);
           return;
         }
-        // A withdrawal invalidated this exact prompt; the rest goes again without it.
-        if (messages.some(isWithdrawn)) {
+        // A withdrawal or a refusal invalidated this exact prompt; the rest goes again without it.
+        if (messages.some(isWithdrawn) || messages.some(isRejected)) {
           handBack(messages);
           continue;
         }
@@ -373,7 +402,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     if (!tryRunOutOfBand) return;
     for (const message of candidates) {
       if (closed || stopped() || !stillDue()) return;
-      if (!isOfferable(message)) continue;
+      if (!isOfferable(message) || !isPermitted(message)) continue;
       const request = requestFor(recipientId, [message], true, stopped);
       try {
         const accepted = await tryRunOutOfBand(request, () => {
@@ -613,7 +642,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
           : [...(inboxes.get(direct.recipientId)?.messages ?? [])];
       return new Promise<Result>((resolve, reject) => {
         run(direct.recipientId, async () => {
-          const riders = ahead.filter(isQueued);
+          const riders = ahead.filter((message) => isQueued(message) && isPermitted(message));
           for (const message of riders) message.state = "claimed";
           let result: Result;
           try {
