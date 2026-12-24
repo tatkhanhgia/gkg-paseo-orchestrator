@@ -9,7 +9,11 @@ import { describe, expect, test } from "vitest";
 // events file; `cleanupTerminals` logs "cleanup". The order of events is the contract: a kill
 // intent cleans up before the next worker starts, a keep intent or a crash never cleans up.
 
-async function runSupervisorWith(workerScript: string, timeoutMs = 8_000) {
+async function runSupervisorWith(
+  workerScript: string,
+  timeoutMs = 8_000,
+  workerTerminationGraceMs?: number,
+) {
   const home = await mkdtemp(path.join(tmpdir(), "paseo-terminal-cleanup-"));
   const workerPath = path.join(home, "worker.mjs");
   const runnerPath = path.join(home, "runner.mjs");
@@ -36,6 +40,7 @@ async function runSupervisorWith(workerScript: string, timeoutMs = 8_000) {
     runSupervisor({
       name: "TerminalCleanupTest", startupMessage: "starting", restartOnCrash: true,
       resolveWorkerEntry: () => ${JSON.stringify(workerPath)}, workerArgs: [], workerExecArgv: [],
+      workerTerminationGraceMs: ${JSON.stringify(workerTerminationGraceMs)},
       cleanupTerminals: async () => {
         appendFileSync(${JSON.stringify(eventsPath)}, JSON.stringify("cleanup") + "\\n");
       },
@@ -143,6 +148,8 @@ describe("supervisor terminal cleanup", () => {
       }
     `,
       20_000,
+      // Shorten the hang: the default grace is a separate choice, this case is about order.
+      2_000,
     );
     expect(result.code, result.output).toBe(0);
     expect(result.events).toEqual([
