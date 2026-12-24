@@ -532,9 +532,13 @@ describe("paseo daemon bootstrap", () => {
     const history = '{"rows":[{"seq":1}]}\n';
     await mkdir(historyDirectory, { recursive: true });
     await writeFile(historyFile, history, "utf-8");
+    const staticDir = path.join(paseoHomeRoot, "static");
+    await mkdir(staticDir, { recursive: true });
+    const port = await findFreePort();
     const config: PaseoDaemonConfig = {
-      listen: "127.0.0.1:0",
+      listen: `127.0.0.1:${port}`,
       paseoHome,
+      staticDir,
       corsAllowedOrigins: [],
       hostnames: true,
       mcpEnabled: false,
@@ -546,14 +550,28 @@ describe("paseo daemon bootstrap", () => {
       openai: undefined,
       speech: undefined,
     };
+    const created: Array<Awaited<ReturnType<typeof createPaseoDaemon>>> = [];
+    const boot = async () => {
+      const logger = pino({ level: "silent" });
+      const daemon = await createPaseoDaemon(config, logger, TEST_DAEMON_DEPENDENCIES);
+      created.push(daemon);
+      await daemon.start();
+    };
     try {
-      await expect(
-        createPaseoDaemon(config, pino({ level: "silent" }), TEST_DAEMON_DEPENDENCIES),
-      ).rejects.toThrow(`${historyDirectory} has not been converted`);
+      await expect(boot()).rejects.toThrow(
+        `${historyDirectory} has not been converted to paseo.db, so the daemon will not start. ` +
+          "Convert it with the tool described in scripts/timeline-migration/README.md",
+      );
+      // The port can only be taken here if the refused daemon never opened it.
+      const probe = createNetServer();
+      probe.listen(port, "127.0.0.1");
+      await once(probe, "listening");
+      probe.close();
       await expect(readFile(historyFile, "utf-8")).resolves.toBe(history);
       expect(await readdir(paseoHome)).toEqual(["agent-timelines"]);
       expect(await readdir(historyDirectory)).toEqual(["agent-1.json"]);
     } finally {
+      await Promise.all(created.map((daemon) => daemon.stop()));
       await rm(paseoHomeRoot, { recursive: true, force: true });
     }
   });
