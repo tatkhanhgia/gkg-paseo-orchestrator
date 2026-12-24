@@ -1648,6 +1648,7 @@ describe("ProviderSnapshotManager public surface", () => {
     let probes = 0;
     const manager = new ProviderSnapshotManager({
       logger: createTestLogger(),
+      providerOverrides: { pi: { enabled: true } },
       extraClients: {
         pi: createExtraClient("pi", {
           isAvailable: async () => true,
@@ -3370,6 +3371,7 @@ describe("workspace targets whose directory is gone", () => {
     const manager = new ProviderSnapshotManager({
       logger: createTestLogger(),
       statWorkspaceDirectory,
+      providerOverrides: { pi: { enabled: true } },
       extraClients: {
         pi: createExtraClient("pi", {
           async isAvailable(_signal, options) {
@@ -4574,13 +4576,17 @@ test("listProviderEnvironments returns enabled env-configured providers with bas
   const manager = new ProviderSnapshotManager({
     logger: createTestLogger(),
     providerOverrides: {
-      "claude-work": {
-        extends: "claude",
-        label: "Claude (Work)",
+      claude: {
         env: {
           CLAUDE_CONFIG_DIR: "/tmp/claude-work",
           CLAUDE_SECURESTORAGE_CONFIG_DIR: "/tmp/claude-work-secure",
         },
+      },
+      // Product policy admits user-defined routes derived from Codex only.
+      "claude-work": {
+        extends: "claude",
+        label: "Claude (Work)",
+        env: { CLAUDE_CONFIG_DIR: "/tmp/claude-profile" },
       },
       "claude-disabled": {
         extends: "claude",
@@ -4609,10 +4615,10 @@ test("listProviderEnvironments returns enabled env-configured providers with bas
         extends: "codex",
         label: "Codex (No Env)",
       },
-      "omp-command-only": {
-        extends: "omp",
-        label: "OMP (Custom Command)",
-        command: ["/opt/omp/bin/omp", "--profile", "team"],
+      "codex-command-only": {
+        extends: "codex",
+        label: "Codex (Custom Command)",
+        command: ["/opt/codex/bin/codex", "--profile", "team"],
       },
       "omp-broker": {
         extends: "omp",
@@ -4636,7 +4642,7 @@ test("listProviderEnvironments returns enabled env-configured providers with bas
     ).toEqual([
       {
         provider: "claude",
-        label: "Claude (Work)",
+        label: "Claude",
         configuredEnvKeys: ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"],
         launch: { command: "claude", args: [] },
       },
@@ -4653,16 +4659,10 @@ test("listProviderEnvironments returns enabled env-configured providers with bas
         launch: { command: "/opt/homebrew/bin/teamcodex", args: ["run", "--"] },
       },
       {
-        provider: "omp",
-        label: "OMP (Custom Command)",
+        provider: "codex",
+        label: "Codex (Custom Command)",
         configuredEnvKeys: [],
-        launch: { command: "/opt/omp/bin/omp", args: ["--profile", "team"] },
-      },
-      {
-        provider: "omp",
-        label: "OMP (Broker)",
-        configuredEnvKeys: ["OMP_AUTH_BROKER_URL", "OMP_AUTH_BROKER_TOKEN"],
-        launch: { command: "omp", args: [] },
+        launch: { command: "/opt/codex/bin/codex", args: ["--profile", "team"] },
       },
     ]);
     expect(envs[0]!.env.CLAUDE_CONFIG_DIR).toBe("/tmp/claude-work");

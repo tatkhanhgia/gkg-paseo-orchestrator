@@ -62,6 +62,8 @@ export interface FakeOmpSubagentMessagesResult {
 
 export class FakeOmp implements OmpRuntime {
   readonly recordedLaunches: OmpRuntimeLaunch[] = [];
+  /** Not part of the launch argv: the CLI runtime hands it to OMP through its extension. */
+  readonly recordedSystemPrompts: Array<string | undefined> = [];
   private readonly sessions: FakeOmpSession[] = [];
   private readonly command: [string, ...string[]];
   private readonly queuedCommands: OmpRpcSlashCommand[][] = [];
@@ -88,6 +90,7 @@ export class FakeOmp implements OmpRuntime {
       session: input,
     });
     this.recordedLaunches.push(launch);
+    this.recordedSystemPrompts.push(input.systemPrompt);
     if (launch.model && this.removedModels.has(launch.model)) {
       throw new Error(`Model "${launch.model}" not found`);
     }

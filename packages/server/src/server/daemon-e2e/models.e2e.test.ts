@@ -694,8 +694,9 @@ async function withRestartedThinkingChat(
     cleanup: false,
     mcpEnabled: false,
     pluginsEnabled: false,
+    // `cursor` is the ACP route the shipped runtime admits; the fixture stands in for its CLI.
     providerOverrides: {
-      "thinking-fixture": {
+      cursor: {
         extends: "acp" as const,
         label: "Thinking fixture",
         env: {
@@ -714,7 +715,7 @@ async function withRestartedThinkingChat(
     let agentId: string;
     try {
       const agent = await first.client.createAgent({
-        provider: "thinking-fixture",
+        provider: "cursor",
         cwd: root,
         model: "second-model",
         modeId: savedMode,

@@ -731,11 +731,8 @@ describe("OMP agent client and session", () => {
       undefined,
       { roleBinding: { roleId: "lead", instructions: "Immutable Lead role" } },
     );
-    expect(createHarness.launchConfiguration().argv).toEqual(
-      expect.arrayContaining([
-        "--append-system-prompt",
-        "Agent prompt\n\nDaemon prompt\n\nImmutable Lead role",
-      ]),
+    expect(createHarness.launchConfiguration().systemPrompt).toBe(
+      "Agent prompt\n\nDaemon prompt\n\nImmutable Lead role",
     );
 
     const resumeHarness = new OmpHarness();
@@ -747,8 +744,8 @@ describe("OMP agent client and session", () => {
       { daemonAppendSystemPrompt: "Daemon prompt" },
       { roleBinding: { roleId: "lead", instructions: "Immutable Lead role" } },
     );
-    expect(resumeHarness.launchConfiguration().argv).toEqual(
-      expect.arrayContaining(["--append-system-prompt", "Daemon prompt\n\nImmutable Lead role"]),
+    expect(resumeHarness.launchConfiguration().systemPrompt).toBe(
+      "Daemon prompt\n\nImmutable Lead role",
     );
   });
 

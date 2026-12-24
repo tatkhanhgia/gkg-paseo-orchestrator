@@ -100,10 +100,7 @@ function createHarness(options: { enabled: AgentProvider[]; disabled?: AgentProv
     );
   }
   const providerOverrides = Object.fromEntries(
-    BUILTIN_PROVIDER_IDS.filter((id) => !options.enabled.includes(id)).map((id) => [
-      id,
-      { enabled: false },
-    ]),
+    BUILTIN_PROVIDER_IDS.map((id) => [id, { enabled: options.enabled.includes(id) }]),
   );
   const manager = new ProviderSnapshotManager({
     logger: createTestLogger(),
@@ -184,17 +181,17 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 
 describe("ProviderSnapshotManager background refresh", () => {
   test("refreshes each enabled provider once per interval, one provider per slot", async () => {
-    const harness = createHarness({ enabled: ["codex", "claude", "opencode"], disabled: ["pi"] });
+    const harness = createHarness({ enabled: ["codex", "claude", "pi"], disabled: ["cursor"] });
     try {
       await harness.timers.advanceMinutes(80);
 
       expect(harness.probes).toEqual([
         { minute: 30, provider: "claude" },
         { minute: 40, provider: "codex" },
-        { minute: 50, provider: "opencode" },
+        { minute: 50, provider: "pi" },
         { minute: 60, provider: "claude" },
         { minute: 70, provider: "codex" },
-        { minute: 80, provider: "opencode" },
+        { minute: 80, provider: "pi" },
       ]);
     } finally {
       harness.manager.destroy();

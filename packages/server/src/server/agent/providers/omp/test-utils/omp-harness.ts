@@ -144,6 +144,7 @@ export class OmpHarness {
     modeId?: string;
     session?: string;
     argv: string[];
+    systemPrompt?: string;
   } {
     const launch = this.omp.recordedLaunches[0];
     if (!launch) throw new Error("OMP harness has not launched");
@@ -153,6 +154,7 @@ export class OmpHarness {
       modeId: launch.modeId,
       ...(launch.session ? { session: launch.session } : {}),
       argv: launch.argv,
+      systemPrompt: this.omp.recordedSystemPrompts[0],
     };
   }
 

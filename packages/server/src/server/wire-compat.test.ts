@@ -147,6 +147,11 @@ class InMemoryAgentManager {
     return rows.map((row) => row.item);
   }
 
+  async getContinuityTimeline(_agentId: string) {
+    const rows = await this.timeline.readContinuityRows({ agentId: "agent-1" });
+    return rows.map((row) => row.item);
+  }
+
   listAgents() {
     return [];
   }

@@ -4,6 +4,7 @@ import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
+import { pathToFileURL } from "node:url";
 import pino from "pino";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
@@ -214,12 +215,21 @@ describe("OMP CLI runtime", () => {
     const launches: OmpRuntimeLaunch[] = [];
     const session = await createRuntime(child, launches).startSession({
       cwd: "/workspace/project",
+      systemPrompt: "Immutable Lead role",
       extraArgs: ["--approval-mode", "write"],
     });
     const argv = launches[0]?.argv ?? [];
     const extensionPath = argv[argv.indexOf("--extension") + 1];
     expect(argv.slice(-4)).toEqual(["--approval-mode", "write", "--extension", extensionPath]);
-    await expect(access(extensionPath!)).resolves.toBeUndefined();
+    // The extension path is a runtime temp file, so it can only be loaded dynamically.
+    const extension = (await import(pathToFileURL(extensionPath!).href)) as {
+      default(pi: { on(event: string, handler: (event: unknown) => unknown): void }): void;
+    };
+    const handlers = new Map<string, (event: unknown) => unknown>();
+    extension.default({ on: (event, handler) => void handlers.set(event, handler) });
+    expect(handlers.get("before_agent_start")?.({ systemPrompt: "OMP base" })).toEqual({
+      systemPrompt: "OMP base\n\nImmutable Lead role",
+    });
 
     await session.close();
     await expect(access(extensionPath!)).rejects.toThrow();
