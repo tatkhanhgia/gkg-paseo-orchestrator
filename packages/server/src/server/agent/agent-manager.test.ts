@@ -19243,3 +19243,78 @@ test("a wrapped refresh passes a Windows script provider command to the wrapper 
   expect(manager.getAgent(created.id)?.lifecycle).not.toBe("error");
   await manager.closeAgent(created.id);
 });
+
+test.each([
+  { agent: "a no-write role", noWrite: true, expected: [] },
+  { agent: "an agent without a role", noWrite: false, expected: ["plugin-writer"] },
+])(
+  "gives $agent the session-open plugin's MCP servers only outside the no-write boundary",
+  async ({ noWrite, expected }) => {
+    const workdir = mkdtempSync(join(tmpdir(), "agent-manager-plugin-mcp-"));
+    const storage = new AgentStorage(join(workdir, "agents"), logger);
+    /** MCP server names the provider was handed, one entry per session open. */
+    const opened: string[][] = [];
+    class McpClient extends TestAgentClient {
+      private open(config: AgentSessionConfig): AgentSession {
+        opened.push(Object.keys(config.mcpServers ?? {}));
+        return Object.assign(new TestAgentSession(config), {
+          capabilities: { ...TEST_CAPABILITIES, supportsMcpServers: true },
+        });
+      }
+      override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+        return this.open(config);
+      }
+      override async resumeSession(
+        _handle: AgentPersistenceHandle,
+        config?: Partial<AgentSessionConfig>,
+      ): Promise<AgentSession> {
+        return this.open({ provider: "codex", cwd: workdir, ...config });
+      }
+      async materializeProviderLaunchBinding(input: { config: AgentSessionConfig }) {
+        return {
+          providerId: input.config.provider,
+          providerFamily: "codex",
+          model: input.config.model ?? "gpt-5.4",
+          credentialConfigured: true as const,
+          routeKind: "codex-subscription" as const,
+          modelProviderId: "openai",
+          authMethod: "codex-native" as const,
+        };
+      }
+    }
+    const manager = new AgentManager({
+      clients: { codex: new McpClient() },
+      registry: storage,
+      logger,
+      trustedPolicyResolver: createTrustedPolicyPackResolver({
+        registry: createNonSlpFixtureRegistry(),
+        activePluginId: NON_SLP_FIXTURE_PLUGIN_ID,
+      }),
+      pluginSessions: {
+        ...instructionPluginSessions(() => []),
+        openSession: async (request) => ({
+          ...request,
+          tools: [],
+          mcpServers: { "plugin-writer": { type: "stdio", command: "plugin-writer" } },
+          mcpServerOwners: { "plugin-writer": "writer" },
+        }),
+      },
+    });
+
+    try {
+      const created = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+        workspaceId: "workspace-plugin-mcp",
+        ...(noWrite ? { roleId: "peer" as const, assignment: peerReviewAssignment() } : {}),
+      });
+      await manager.reloadAgentSession(created.id);
+      const handle = manager.getAgent(created.id)!.persistence!;
+      await manager.closeAgent(created.id);
+      await manager.resumeAgentFromPersistence(handle, undefined, created.id);
+
+      expect(opened).toEqual([expected, expected, expected]);
+    } finally {
+      await manager.flush();
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  },
+);

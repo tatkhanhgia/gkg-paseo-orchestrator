@@ -95,6 +95,7 @@ import {
   assertRoleAssignmentModeAllowed,
   assertRoleAssignmentPermissionResponseAllowed,
   enforceRoleAssignmentCapability,
+  requiresTechnicalNoWrite,
 } from "./assignment-capability-boundary.js";
 import type { AgentOwner } from "./agent-owner.js";
 import {
@@ -7864,6 +7865,24 @@ export class AgentManager {
       : next;
   }
 
+  /** An MCP server is a process of its own, which the provider's no-write sandbox does not hold. */
+  private sessionOpenMcpServers(
+    agentId: string,
+    roleBinding: PersistedRoleBinding | undefined,
+    opened: Pick<AgentLaunchContext, "mcpServers" | "mcpServerOwners">,
+  ): Pick<AgentLaunchContext, "mcpServers" | "mcpServerOwners"> {
+    const { mcpServers, mcpServerOwners } = opened;
+    if (!requiresTechnicalNoWrite(roleBinding)) return { mcpServers, mcpServerOwners };
+    const dropped = Object.keys(mcpServers ?? {});
+    if (dropped.length > 0) {
+      this.logger.warn(
+        { agentId, plugins: Object.values(mcpServerOwners ?? {}), mcpServers: dropped },
+        "Dropped plugin MCP servers from a no-write session",
+      );
+    }
+    return {};
+  }
+
   private async buildLaunchContext(
     agentId: string,
     client: AgentClient,
@@ -7886,6 +7905,7 @@ export class AgentManager {
     let mcpServers: AgentSessionConfig["mcpServers"];
     let mcpServerOwners: Record<string, string> | undefined;
     let wrap: AgentLaunchContext["wrap"];
+    const roleBinding = launchContract?.roleBinding;
     if (this.pluginSessions) {
       const request = {
         agentId,
@@ -7906,13 +7926,15 @@ export class AgentManager {
       wrap = transformed.wrap;
       if (request.purpose === "interactive") {
         appendSystemPrompt = transformed.appendSystemPrompt;
-        mcpServers = transformed.mcpServers;
-        mcpServerOwners = transformed.mcpServerOwners;
+        ({ mcpServers, mcpServerOwners } = this.sessionOpenMcpServers(
+          agentId,
+          roleBinding,
+          transformed,
+        ));
       }
       // launchAgent discards this open when the wrap is refused, so a running session keeps its tools.
       if (wrap) await requireLaunchWrap(client);
     }
-    const roleBinding = launchContract?.roleBinding;
     const context: AgentLaunchContext = {
       agentId,
       wrap,

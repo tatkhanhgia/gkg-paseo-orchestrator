@@ -25,7 +25,7 @@ export function noWriteModeForInjectionMethod(
   return noWriteModeForRoleBindingInjectionMethod(injectionMethod);
 }
 
-function requiresTechnicalNoWrite(roleBinding: PersistedRoleBinding | undefined): boolean {
+export function requiresTechnicalNoWrite(roleBinding: PersistedRoleBinding | undefined): boolean {
   return roleBinding?.assignment?.mutationBoundary.mode === "no-write";
 }
 
