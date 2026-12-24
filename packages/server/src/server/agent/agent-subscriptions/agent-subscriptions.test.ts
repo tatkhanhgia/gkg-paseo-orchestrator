@@ -1296,7 +1296,7 @@ describe("AgentSubscriptions fork bell contracts", () => {
     await watchChild(h);
     vi.spyOn(h.store, "updateLastNotifiedTurnId").mockRejectedValueOnce(new Error("disk full"));
 
-    // The watch retries the step whose write failed.
+    // Reported again, on top of the watch retrying the step whose write failed.
     finishChild(h);
     finishChild(h, "turn-2", "SECOND");
 

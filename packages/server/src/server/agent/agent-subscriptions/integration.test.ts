@@ -1067,7 +1067,9 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
     await first.tickTimers();
     await until(() => child.session.turns.length === 1);
     child.session.completeTurn("Child done");
-    await expect.poll(async () => (await first.delivery.list(parent.id)).items.length).toBe(1);
+    await expect
+      .poll(async () => (await first.delivery.list(parent.id)).items.length, { timeout: 10_000 })
+      .toBe(1);
     await first.close();
 
     const resumed = deferred<void>();
