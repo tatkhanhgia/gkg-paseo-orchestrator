@@ -5718,6 +5718,9 @@ test("voice-only delivery injects internal paseo MCP and native voiceOnly catalo
     logger,
     mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
     paseoToolsEnabled: false,
+    // The fork keeps native tools when only the daemon switch is off; the provider policy turns them off.
+    resolvePaseoToolPolicy: (provider) =>
+      provider === "opencode" ? { enabled: false } : undefined,
     hasActiveVoiceTools: (agentId) => voiceActiveAgents.has(agentId),
     paseoToolCatalogFactory: (context) => {
       catalogCalls.push(context);
