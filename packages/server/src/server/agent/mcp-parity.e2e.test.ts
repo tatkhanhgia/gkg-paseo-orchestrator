@@ -1451,6 +1451,7 @@ describe("Suite E: Workspace Tools", () => {
     // an agent-scoped create.
     const visible = await createMcpClient(
       `http://127.0.0.1:${daemonHandle.port}/mcp/agents?callerAgentId=${visibleAgentId}`,
+      readLocalCredential(daemonHandle.paseoHome)!,
     );
     const caller = await callToolStructured(visible, "create_agent", {
       relationship: { kind: "detached" },

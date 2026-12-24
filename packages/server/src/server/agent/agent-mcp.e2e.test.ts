@@ -525,7 +525,8 @@ describe("agent MCP end-to-end (offline)", () => {
         throw new Error("Isolated daemon did not bind a TCP port");
       }
       const mcpUrl = `http://127.0.0.1:${listenTarget.port}/mcp/agents`;
-      const topClient = await createMcpClient(mcpUrl);
+      const localToken = readLocalCredential(paseoHome)!;
+      const topClient = await createMcpClient(mcpUrl, localToken);
       clients.push(topClient);
 
       const createRoot = async (title: string, role: "lead" | "supervisor") =>
@@ -546,9 +547,18 @@ describe("agent MCP end-to-end (offline)", () => {
       const leadOneId = await createRoot("Lead one", "lead");
       const leadTwoId = await createRoot("Lead two", "lead");
       const supervisorId = await createRoot("Supervisor", "supervisor");
-      const leadOneClient = await createMcpClient(`${mcpUrl}?callerAgentId=${leadOneId}`);
-      const leadTwoClient = await createMcpClient(`${mcpUrl}?callerAgentId=${leadTwoId}`);
-      const supervisorClient = await createMcpClient(`${mcpUrl}?callerAgentId=${supervisorId}`);
+      const leadOneClient = await createMcpClient(
+        `${mcpUrl}?callerAgentId=${leadOneId}`,
+        localToken,
+      );
+      const leadTwoClient = await createMcpClient(
+        `${mcpUrl}?callerAgentId=${leadTwoId}`,
+        localToken,
+      );
+      const supervisorClient = await createMcpClient(
+        `${mcpUrl}?callerAgentId=${supervisorId}`,
+        localToken,
+      );
       clients.push(leadOneClient, leadTwoClient, supervisorClient);
 
       const peerOneId = requireAgentId(
@@ -605,7 +615,7 @@ describe("agent MCP end-to-end (offline)", () => {
         expect(recorder.recordedLaunches).toHaveLength(launchCountBefore);
       }
 
-      const peerClient = await createMcpClient(`${mcpUrl}?callerAgentId=${peerOneId}`);
+      const peerClient = await createMcpClient(`${mcpUrl}?callerAgentId=${peerOneId}`, localToken);
       clients.push(peerClient);
       await expectMcpToolRejection(
         () =>
