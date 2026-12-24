@@ -570,6 +570,8 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
           })
         : body;
       if (text === null) return;
+      // The watch may have been cancelled while the notice was being screened.
+      input.signal?.throwIfAborted();
       const receipt = await deps.messages().enqueue({
         recipientId: input.subscriberAgentId,
         messageId: input.messageId,
