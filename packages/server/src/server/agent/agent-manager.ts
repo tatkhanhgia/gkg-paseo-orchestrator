@@ -6812,6 +6812,20 @@ export class AgentManager {
     });
   }
 
+  /** The limit on every answer to a provider, whether a person or the tool policy gives it. */
+  private assertPermissionResponseAllowed(
+    agent: ActiveManagedAgent,
+    response: AgentPermissionResponse,
+    request: AgentPermissionRequest | undefined,
+  ): void {
+    assertRoleAssignmentPermissionResponseAllowed(agent.roleBinding, response, request, {
+      // Cursor redacts MCP tool identity as `MCP: tool`. Consent remains bounded only when the
+      // agent has no caller-configured MCP server, leaving Paseo's role-scoped runtime server as
+      // the sole ACP MCP surface; that server independently enforces the role tool ceiling.
+      onlyRuntimePaseoMcp: Object.keys(agent.config.mcpServers ?? {}).length === 0,
+    });
+  }
+
   async respondToPermission(
     agentId: string,
     requestId: string,
@@ -6821,12 +6835,7 @@ export class AgentManager {
     const pendingRequest =
       agent.pendingPermissions.get(requestId) ??
       agent.session.getPendingPermissions().find((request) => request.id === requestId);
-    assertRoleAssignmentPermissionResponseAllowed(agent.roleBinding, response, pendingRequest, {
-      // Cursor redacts MCP tool identity as `MCP: tool`. Consent remains bounded only when the
-      // agent has no caller-configured MCP server, leaving Paseo's role-scoped runtime server as
-      // the sole ACP MCP surface; that server independently enforces the role tool ceiling.
-      onlyRuntimePaseoMcp: Object.keys(agent.config.mcpServers ?? {}).length === 0,
-    });
+    this.assertPermissionResponseAllowed(agent, response, pendingRequest);
     if (agent.inFlightPermissionResponses.has(requestId)) {
       throw new Error("A response to this permission request is already being submitted");
     }
@@ -9114,7 +9123,8 @@ export class AgentManager {
 
   /**
    * Answers a request the agent's tool policy covers, before it becomes pending. Returns false when
-   * a person has to decide, including when the provider rejects the policy's answer.
+   * a person has to decide, including when the role forbids the policy's answer or the provider
+   * rejects it.
    */
   private async answerWithToolPolicy(
     agent: ActiveManagedAgent,
@@ -9133,6 +9143,7 @@ export class AgentManager {
     };
     agent.policyAnsweredPermissions.add(request.id);
     try {
+      this.assertPermissionResponseAllowed(agent, response, request);
       // Not `respondToPermission`: it republishes the provider's pending requests, which would show
       // clients the other requests still queued behind this one.
       const result = await agent.session.respondToPermission(request.id, response);

@@ -16919,6 +16919,22 @@ test("a no-write role takes no approval from its caller's tool policy", async ()
     expect(responses).toEqual([]);
     // Providers put preapprovals in their own allow list, where no request reaches the manager.
     expect(launched[0]?.toolPolicy?.preapproved ?? []).toEqual([]);
+
+    // The answer path holds on its own, should a preapproval reach the live config another way.
+    manager.getAgent(created.id)!.config.toolPolicy!.preapproved.push({
+      kind: "tool",
+      name: "Bash",
+    });
+    session!.request({
+      id: "perm-bash-2",
+      provider: "codex",
+      name: "Bash",
+      kind: "tool",
+      input: { command: "touch outside-the-boundary" },
+    });
+    await vi.waitFor(() => expect(responses.length + pending().size).toBe(2));
+
+    expect(responses).toEqual([]);
   } finally {
     await Promise.all(manager.listAgents().map((agent) => manager.closeAgent(agent.id)));
     rmSync(workdir, { recursive: true, force: true });
