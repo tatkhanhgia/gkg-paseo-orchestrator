@@ -229,6 +229,10 @@ class CheckpointManager {
     private readonly timelineRows: readonly AgentTimelineRow[] = [],
   ) {}
 
+  getPluginTools(): [] {
+    return [];
+  }
+
   getRoleBindingForToolCatalog(agentId: string): PersistedRoleBinding | undefined {
     return this.records.get(agentId)?.roleBinding;
   }

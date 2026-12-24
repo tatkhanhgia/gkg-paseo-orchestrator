@@ -1,7 +1,10 @@
 import type { TFunction } from "i18next";
 import type { ComposerTrackPillSegment } from "@/composer/tracks";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
-import { deriveSidebarStateBucket, STATUS_BUCKET_ORDER } from "@/utils/sidebar-agent-state";
+import { isAgentRunning } from "@getpaseo/protocol/agent-state-bucket";
+import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
+import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
+import { STATUS_BUCKET_ORDER } from "@/utils/sidebar-agent-state";
 import type { SubagentRow } from "./select";
 import { isFinishedSubagent } from "./archive-finished";
 import { providerSubagentLifecycleStatus } from "./provider-store";
@@ -12,6 +15,19 @@ function presentationStatus(row: SubagentRow) {
     return row.status === "running" ? "idle" : row.status;
   }
   return providerSubagentLifecycleStatus(row.status);
+}
+
+/**
+ * A child's mark reports what it is doing, not whether anyone read it: the track is where a
+ * failed child stays visible after the parent's own attention is cleared.
+ */
+export function deriveSubagentStatusBucket(
+  status: AgentLifecycleStatus,
+  backgroundWork?: AgentBackgroundWorkSummary | null,
+): SidebarStateBucket {
+  if (status === "error") return "failed";
+  if (isAgentRunning({ status, backgroundWork })) return "running";
+  return "done";
 }
 
 export interface SubagentRowPresentationData {
@@ -43,12 +59,11 @@ export function buildSubagentRowPresentationData(row: SubagentRow): SubagentRowP
     label: label ?? "",
     subtitle: subtitle ?? "",
     titleState: label ? "ready" : "loading",
-    statusBucket: deriveSidebarStateBucket({
-      status,
-      pendingPermissionCount: permissionCount,
-      requiresAttention: permissionCount > 0,
-      attentionReason: permissionCount > 0 ? "permission" : null,
-    }),
+    // A child waiting on a permission needs the user, whatever it is doing otherwise.
+    statusBucket:
+      permissionCount > 0
+        ? "needs_input"
+        : deriveSubagentStatusBucket(status, row.kind === "paseo" ? row.backgroundWork : undefined),
   };
 }
 
@@ -141,13 +156,12 @@ function totalLabel(t: TFunction, total: number): string {
  * Empty when every child is done: a finished fan-out is not worth a colour above the composer.
  */
 function summarizeSubagentStatus(rows: readonly SubagentRow[]): SubagentStatusCount[] {
+  // Permissions have their own segment in the pill, so these buckets come from lifecycle alone.
   const buckets = rows.map((row) =>
-    deriveSidebarStateBucket({
-      status: presentationStatus(row),
-      pendingPermissionCount: 0,
-      requiresAttention: false,
-      attentionReason: null,
-    }),
+    deriveSubagentStatusBucket(
+      presentationStatus(row),
+      row.kind === "paseo" ? row.backgroundWork : undefined,
+    ),
   );
   return ACTIVE_STATUS_BUCKET_ORDER.flatMap((bucket) => {
     const count = buckets.filter((candidate) => candidate === bucket).length;

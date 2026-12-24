@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { CallToolResult, ServerContext } from "@modelcontextprotocol/server";
 import { McpServer } from "@modelcontextprotocol/server";
+import type {
+  CallToolResult,
+  ServerContext,
+  StandardSchemaWithJSON,
+} from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 import { addModelVisibleStructuredContent } from "./tools/paseo-tool-serialization.js";
@@ -123,7 +127,11 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
       {
         title: tool.title,
         description: tool.description,
-        inputSchema: normalizeMcpInputSchema(tool.inputSchema),
+        // Paseo declares tool schemas through the `zod` root entry; the SDK types
+        // its input schema through the `zod/v4` core entry. Both are the same zod
+        // runtime, but the two entry points carry distinct type identities, so a
+        // single narrowing cast is required at this boundary.
+        inputSchema: normalizeMcpInputSchema(tool.inputSchema) as StandardSchemaWithJSON,
       },
       async (args: unknown, context?: McpToolContext) =>
         toMcpToolResult(

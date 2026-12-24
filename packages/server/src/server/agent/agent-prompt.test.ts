@@ -5,6 +5,7 @@ import {
   formatAgentMessage,
   prepareAgentMessage,
   projectAgentMessages,
+  createAgentMessageDelivery,
 } from "./agent-messages/index.js";
 import { expect, test, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -16,6 +17,7 @@ import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentStorage } from "./agent-storage.js";
 import { sendPromptToAgent, waitForAgentRunStartWithTimeout } from "./agent-prompt.js";
+import { ForegroundPromptStart } from "./agent-run-state.js";
 import type { ManagedAgent } from "./agent-manager.js";
 import type {
   AgentClient,
@@ -28,6 +30,14 @@ test("isSystemInjectedEnvelope matches the envelope formatSystemNotificationProm
   expect(isSystemInjectedEnvelope(formatSystemNotificationPrompt("child finished"))).toBe(true);
   expect(isSystemInjectedEnvelope("hello world")).toBe(false);
 });
+
+// A direct send with an empty queue never reaches the queue's own dispatcher.
+function directAgentMessages() {
+  return createAgentMessageDelivery({
+    dispatch: () => Promise.reject(new Error("direct sends do not queue")),
+    onError: () => {},
+  });
+}
 
 test("sendPromptToAgent forwards the client message id as run options", async () => {
   const agent: ManagedAgent = Object.create(null);
@@ -56,6 +66,7 @@ test("sendPromptToAgent forwards the client message id as run options", async ()
   );
 
   await sendPromptToAgent({
+    agentMessages: directAgentMessages(),
     agentManager,
     agentStorage,
     agentId: "agent-1",
@@ -65,10 +76,12 @@ test("sendPromptToAgent forwards the client message id as run options", async ()
     logger: createTestLogger(),
   });
 
-  expect(streamAgentSpy).toHaveBeenCalledWith("agent-1", "hello", {
-    outputSchema: { type: "object" },
-    clientMessageId: "msg-client-1",
-  });
+  expect(streamAgentSpy).toHaveBeenCalledWith(
+    "agent-1",
+    "hello",
+    { outputSchema: { type: "object" }, clientMessageId: "msg-client-1" },
+    expect.any(ForegroundPromptStart),
+  );
 });
 
 test("safe-boundary prompt delivery never replaces an in-flight run", async () => {
@@ -98,6 +111,7 @@ test("safe-boundary prompt delivery never replaces an in-flight run", async () =
   );
 
   await sendPromptToAgent({
+    agentMessages: directAgentMessages(),
     agentManager,
     agentStorage,
     agentId: "lead-agent",
@@ -139,6 +153,7 @@ test("released predecessor cannot be prompted or unarchived", async () => {
 
   await expect(
     sendPromptToAgent({
+      agentMessages: directAgentMessages(),
       agentManager,
       agentStorage,
       agentId: "lead-old",
@@ -287,7 +302,7 @@ class SlowStartAgentClient implements AgentClient {
 async function createRunStartScenario(startDelayMs: number | null): Promise<{
   agentManager: AgentManager;
   agentId: string;
-  startRun: () => Promise<void>;
+  startRun: () => Promise<{ started: Promise<void> }>;
   cleanup: () => Promise<void>;
 }> {
   const workdir = mkdtempSync(join(tmpdir(), "agent-run-start-budget-"));
@@ -304,14 +319,16 @@ async function createRunStartScenario(startDelayMs: number | null): Promise<{
   return {
     agentManager,
     agentId: snapshot.id,
-    // streamAgent registers the pending run synchronously, so the wait always observes it.
+    // Returns the sender's start, bound to the run streamAgent registers.
     startRun: async () => {
-      const run = agentManager.streamAgent(snapshot.id, "start the run");
+      const start = new ForegroundPromptStart(snapshot.id);
+      const run = agentManager.streamAgent(snapshot.id, "start the run", undefined, start);
       drained = (async () => {
         for await (const _event of run) {
           // Drain whatever the turn produces.
         }
       })().catch(() => undefined);
+      return { started: start.started };
     },
     cleanup: async () => {
       // Release any turn still held open, then close. The drain is deliberately not
@@ -333,8 +350,8 @@ test("waiting for a run start outlasts the slowest provider startup budget", asy
   vi.useFakeTimers();
 
   try {
-    await scenario.startRun();
-    const wait = waitForAgentRunStartWithTimeout(scenario.agentManager, scenario.agentId);
+    const { started } = await scenario.startRun();
+    const wait = waitForAgentRunStartWithTimeout(scenario.agentManager, scenario.agentId, started);
     let settled = false;
     const markSettled = () => {
       settled = true;
@@ -359,8 +376,8 @@ test("waiting for a run start still gives up at the run start budget", async () 
   vi.useFakeTimers();
 
   try {
-    await scenario.startRun();
-    const wait = waitForAgentRunStartWithTimeout(scenario.agentManager, scenario.agentId);
+    const { started } = await scenario.startRun();
+    const wait = waitForAgentRunStartWithTimeout(scenario.agentManager, scenario.agentId, started);
     const rejection = expect(wait).rejects.toThrow(
       "codex run did not start within 60 seconds (phase: run start)",
     );
@@ -482,4 +499,22 @@ test("a human pasting an agent envelope stays a human message through provider r
     messageId: "provider-echo",
     clientMessageId: "human-submission",
   });
+});
+
+test("schedule prompts remain visible as completed tool calls on replay", () => {
+  const text = formatSystemNotificationPrompt("Heartbeat: check progress");
+  expect(projectAgentMessages({ type: "user_message", messageId: "fire-1", text })).toEqual([
+    expect.objectContaining({
+      type: "tool_call",
+      status: "completed",
+      detail: { type: "plain_text", text: "Heartbeat: check progress", icon: "sparkles" },
+    }),
+  ]);
+});
+
+test("schedule trigger identity survives the provider assigning a message ID", () => {
+  const text = formatSystemNotificationPrompt("Schedule fired (id=heartbeat, run=run-1).");
+  expect(projectAgentMessages({ type: "user_message", text })).toEqual(
+    projectAgentMessages({ type: "user_message", text, messageId: "provider-message" }),
+  );
 });

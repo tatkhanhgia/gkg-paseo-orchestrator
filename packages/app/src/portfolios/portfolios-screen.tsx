@@ -490,7 +490,7 @@ function PortfolioMemberRow({
       {available ? (
         <Button
           variant="ghost"
-          size="xs"
+          size="sm"
           leftIcon={Settings}
           onPress={handleSettings}
           accessibilityLabel={`Open settings for ${name}`}
@@ -500,7 +500,7 @@ function PortfolioMemberRow({
       ) : null}
       <Button
         variant="ghost"
-        size="xs"
+        size="sm"
         leftIcon={X}
         onPress={handleRemove}
         loading={loading}

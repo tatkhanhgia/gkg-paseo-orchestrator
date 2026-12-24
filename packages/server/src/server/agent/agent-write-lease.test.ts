@@ -117,26 +117,53 @@ test("runAgent schedule path rejects predecessor after release", async () => {
   );
 });
 
-test("out-of-band prompt path is lease-checked before provider handling", async () => {
-  const testCase = scenario();
-  const packet = await acknowledgedPacket(testCase);
-  await transitionLeadHandoff(testCase.dependencies, {
-    predecessorAgentId: "lead-old",
-    handoffId: packet.id,
-    transition: "predecessor_released",
-    actorAgentId: null,
-    note: "Released",
-  });
-  const outOfBand = vi.fn(() => true);
-  Reflect.set(testCase.manager, "getAgent", () => ({ id: "lead-old" }));
-  Reflect.set(testCase.manager, "tryRunOutOfBand", outOfBand);
-  Reflect.set(testCase.manager, "hasInFlightRun", () => false);
+test.each(["already released", "still being released"])(
+  "an out-of-band command for a predecessor %s never reaches the provider",
+  async (timing) => {
+    const testCase = scenario();
+    const packet = await acknowledgedPacket(testCase);
+    const run = vi.fn(async () => undefined);
+    const session = { tryHandleOutOfBand: () => ({ run }) };
+    Reflect.set(testCase.manager, "getAgent", () => ({ id: "lead-old" }));
+    Reflect.set(testCase.manager, "agents", new Map([["lead-old", { id: "lead-old", session }]]));
+    Reflect.set(testCase.manager, "collectingRuntimes", new Set());
+    Reflect.set(testCase.manager, "historySessions", new WeakSet());
 
-  await expect(
-    startAgentRun(testCase.manager, "lead-old", "/goal pause", createTestLogger()),
-  ).rejects.toThrow("agent_write_lease_released");
-  expect(outOfBand).not.toHaveBeenCalled();
-});
+    // The release holds the authority lock while the predecessor runtime closes.
+    let closingStarted!: () => void;
+    let finishClosing!: () => void;
+    const closing = new Promise<void>((resolve) => (closingStarted = resolve));
+    const closed = new Promise<undefined>((resolve) => (finishClosing = () => resolve(undefined)));
+    testCase.dependencies.closePredecessorRuntime.mockImplementation(async () => {
+      closingStarted();
+      return closed;
+    });
+
+    const release = transitionLeadHandoff(testCase.dependencies, {
+      predecessorAgentId: "lead-old",
+      handoffId: packet.id,
+      transition: "predecessor_released",
+      actorAgentId: null,
+      note: "Released",
+    });
+    await closing;
+    if (timing === "already released") {
+      finishClosing();
+      await release;
+    }
+
+    const command = expect(
+      startAgentRun(testCase.manager, "lead-old", "/goal pause", createTestLogger()),
+    ).rejects.toThrow("agent_write_lease_released");
+    if (timing === "still being released") {
+      await new Promise((resolve) => setImmediate(resolve));
+      finishClosing();
+    }
+    await command;
+    await release;
+    expect(run).not.toHaveBeenCalled();
+  },
+);
 
 test("core dispatch and final release share one race boundary", async () => {
   const testCase = scenario();

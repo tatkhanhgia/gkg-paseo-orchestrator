@@ -1,4 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { ChangeRequestWatches } from "../change-request-watches/index.js";
+import { changeRequestStatusSchema } from "../../../services/change-request-source.js";
+import { registerPluginTools } from "./plugin-tools.js";
 import type { FinishSubscriptions, FinishRegistration } from "../finish-subscriptions/index.js";
 import type { AgentMessageDelivery } from "../agent-messages/index.js";
 import {
@@ -35,7 +38,10 @@ import type { Logger } from "pino";
 
 import type { AgentMode, AgentProvider, AgentSessionConfig } from "../agent-sdk-types.js";
 import type { AgentManager, ManagedAgent } from "../agent-manager.js";
-import { ActiveTurnBehaviorSchema } from "@getpaseo/protocol/messages";
+import {
+  ActiveTurnBehaviorSchema,
+  AgentActiveTurnBehaviorSchema,
+} from "@getpaseo/protocol/messages";
 import {
   buildAgentCheckpoint,
   type AgentCheckpointSources,
@@ -67,6 +73,7 @@ import {
   type PeerSubrole,
 } from "@getpaseo/protocol/messages";
 import type { DaemonConfigStore } from "../../daemon-config-store.js";
+import { featuresFromControls } from "@getpaseo/protocol/option-controls";
 import {
   orderPeerDelegationProfiles,
   resolvePeerDelegationProviderPriority,
@@ -105,6 +112,7 @@ import {
   formatProviderModel,
   type CreateAgentFromMcpInput,
 } from "../create-agent/create.js";
+import { inheritWorkspaceBackground } from "../create-agent/intent.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "../../voice-types.js";
 import type { FirstAgentContext } from "../../messages.js";
 import { everyMsToFiveFieldCron } from "@getpaseo/protocol/schedule/cadence";
@@ -232,7 +240,11 @@ import {
   LeadHandoffTransitionSchema,
   PrepareLeadHandoffInputSchema,
 } from "@getpaseo/protocol/lead-handoff";
-import { prepareLeadHandoff, transitionLeadHandoff } from "../lead-handoffs.js";
+import {
+  assertAgentPromptLease,
+  prepareLeadHandoff,
+  transitionLeadHandoff,
+} from "../lead-handoffs.js";
 import type { CouncilCaseStore } from "../../council/council-case-store.js";
 import {
   attachFinishNotificationWatch,
@@ -243,6 +255,7 @@ import {
 
 export interface PaseoToolHostDependencies {
   agentMessages?: () => AgentMessageDelivery;
+  changeRequestWatches?: ChangeRequestWatches;
   finishSubscriptions?: () => FinishSubscriptions;
   serverId?: string;
   hosts?: () => ToolHosts;
@@ -270,10 +283,14 @@ export interface PaseoToolHostDependencies {
     "getSnapshot" | "listWorktrees" | "resolveRepoRoot" | "invalidateWorktrees"
   >;
   findWorkspaceIdForCwd?: ArchiveDependencies["findWorkspaceIdForCwd"];
+  worktreeManagers?: ArchiveDependencies["worktreeManagers"];
+  workspaceArchiveOperations?: ArchiveDependencies["workspaceArchiveOperations"];
+  assertWorkspaceAutomationAllowed?: ArchiveDependencies["assertWorkspaceAutomationAllowed"];
+  isCheckoutUntrusted?: ArchiveDependencies["isCheckoutUntrusted"];
   listActiveWorkspaces?: ArchiveDependencies["listActiveWorkspaces"];
   archiveWorkspaceRecord?: ArchiveDependencies["archiveWorkspaceRecord"];
   emitWorkspaceUpdatesForWorkspaceIds?: ArchiveDependencies["emitWorkspaceUpdatesForWorkspaceIds"];
-  workspaceRegistry?: Pick<WorkspaceRegistry, "get" | "list" | "upsert">;
+  workspaceRegistry?: Pick<WorkspaceRegistry, "get" | "listActive" | "upsert">;
   projectRegistry?: Pick<ProjectRegistry, "get" | "list">;
   createDirectoryWorkspace?: (
     cwd: string,
@@ -284,12 +301,13 @@ export interface PaseoToolHostDependencies {
   workspaceScripts?: Pick<WorkspaceScriptsService, "list" | "launch" | "stop">;
   markWorkspaceArchiving?: ArchiveDependencies["markWorkspaceArchiving"];
   clearWorkspaceArchiving?: ArchiveDependencies["clearWorkspaceArchiving"];
+  lifecycle?: ArchiveDependencies["lifecycle"];
   createPaseoWorktree?: CreatePaseoWorktreeWorkflowFn;
   // Mints a fresh directory workspace for a cwd and returns its id.
   ensureWorkspaceForCreate?: (
     cwd: string,
     firstAgentContext?: FirstAgentContext,
-    context?: { callerWorkspaceId?: string },
+    context?: { background?: boolean; callerWorkspaceId?: string },
   ) => Promise<string>;
   rollbackWorkspaceAfterFailedCreate?: (workspaceId: string) => Promise<void>;
   rollbackWorktreeAfterFailedCreate?: (
@@ -2060,6 +2078,7 @@ interface ProviderSummary {
 }
 
 const WorkspaceAutomationSummarySchema = z.object({
+  parentWorkspaceId: z.string().optional(),
   workspaceId: z.string(),
   projectId: z.string(),
   cwd: z.string(),
@@ -2078,6 +2097,7 @@ function toWorkspaceAutomationSummary(workspace: PersistedWorkspaceRecord) {
     kind: workspace.kind,
     title: workspace.title,
     background: workspace.background,
+    parentWorkspaceId: workspace.parentWorkspaceId,
   };
 }
 
@@ -2269,6 +2289,7 @@ interface ScheduleUpdateToolInput {
   model?: string | null;
   mode?: string | null;
   cwd?: string;
+  archiveOnFinish?: boolean;
   expiresIn?: string;
   clearExpires?: boolean;
 }
@@ -2402,6 +2423,7 @@ function buildScheduleUpdateInput(input: ScheduleUpdateToolInput): UpdateSchedul
     ...(providerModelPatch.model !== undefined ? { model: providerModelPatch.model } : {}),
     ...(input.mode !== undefined ? { modeId: input.mode } : {}),
     ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+    ...(input.archiveOnFinish !== undefined ? { archiveOnFinish: input.archiveOnFinish } : {}),
   };
 
   return {
@@ -2545,6 +2567,10 @@ function createToolCatalog(
     return result.data;
   };
 
+  function agentMessages(): AgentMessageDelivery {
+    if (!options.agentMessages) throw new Error("Agent message delivery is not configured");
+    return options.agentMessages();
+  }
   function finishSubscriptions(): FinishSubscriptions {
     if (!options.finishSubscriptions) throw new Error("Finish subscriptions are not configured");
     return options.finishSubscriptions();
@@ -2590,6 +2616,7 @@ function createToolCatalog(
   }
   const localHostOperations = new Map<string, HostOperation>();
   const tools = new Map<string, PaseoToolDefinition>();
+  const builtinNames = new Set<string>();
   const hostTools = new Map([
     ["create_agent", "createAgent"],
     ["create_workspace", "createWorkspace"],
@@ -2602,6 +2629,7 @@ function createToolCatalog(
   const hostResolver = createHostResolver({
     serverId: options.serverId ?? "self",
     callerAgentId,
+    caller: () => resolveCallerAgent(),
     lockedCwd: callerContext?.lockedCwd,
     hosts: () => {
       if (!options.hosts) throw new Error("Connected hosts are not configured");
@@ -2624,10 +2652,14 @@ function createToolCatalog(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Tool handlers are schema-validated at registration boundaries.
     handler: (input: any, context: PaseoToolExecutionContext) => Promise<PaseoToolResult>,
   ) => {
+    builtinNames.add(name);
     if (!isPaseoToolEnabled(options.paseoToolPolicy, name)) {
       return;
     }
-    const operation = hostTools.get(name as Parameters<typeof hostTools.get>[0]);
+    // Role-bound callers stay on this host: another daemon cannot apply their role authority.
+    const operation = callerRoleBinding
+      ? undefined
+      : hostTools.get(name as Parameters<typeof hostTools.get>[0]);
     if (operation) {
       localHostOperations.set(name, handler);
       const original = config.inputSchema;
@@ -2742,6 +2774,30 @@ function createToolCatalog(
     }
     return parentAgent;
   };
+
+  const workspaceBackgroundIntent = (background: boolean | undefined) => {
+    const caller = resolveCallerAgent();
+    return {
+      background: inheritWorkspaceBackground(background, caller),
+      callerWorkspaceId: caller?.workspaceId,
+    };
+  };
+
+  const resolveCreateAgentConfig = (
+    selectedProvider: string,
+    rawSystemPrompt?: string,
+  ): Partial<AgentSessionConfig> | undefined => {
+    const inheritedConfig = resolveInheritedProviderConfig(selectedProvider);
+    const systemPrompt = rawSystemPrompt?.trim();
+    if (!inheritedConfig && !systemPrompt) {
+      return undefined;
+    }
+    return {
+      ...inheritedConfig,
+      ...(systemPrompt ? { systemPrompt } : {}),
+    };
+  };
+
   const resolveInheritedProviderConfig = (
     selectedProvider: string,
   ): Pick<AgentSessionConfig, "providerOptions"> | undefined => {
@@ -3054,9 +3110,6 @@ function createToolCatalog(
       ...(callerAgent.provider === resolvedProvider && callerAgent.config.providerOptions
         ? { providerOptions: callerAgent.config.providerOptions }
         : {}),
-      ...(callerAgent.config.featureValues
-        ? { featureValues: callerAgent.config.featureValues }
-        : {}),
       ...(callerAgent.config.systemPrompt ? { systemPrompt: callerAgent.config.systemPrompt } : {}),
       ...(callerAgent.config.mcpServers ? { mcpServers: callerAgent.config.mcpServers } : {}),
     };
@@ -3097,7 +3150,10 @@ function createToolCatalog(
     provider?: string;
     cwd?: string;
     isolation?: "local" | "worktree";
+    archiveOnFinish?: boolean;
   }) => {
+    const archiveOnFinish =
+      params?.archiveOnFinish === undefined ? {} : { archiveOnFinish: params.archiveOnFinish };
     const callerAgent = resolveCallerAgent();
     if (callerAgent) {
       return {
@@ -3105,6 +3161,7 @@ function createToolCatalog(
         config: {
           ...buildCallerAgentScheduleConfig(callerAgent, params),
           ...(params?.isolation ? { isolation: params.isolation } : {}),
+          ...archiveOnFinish,
         },
       };
     }
@@ -3124,6 +3181,7 @@ function createToolCatalog(
         cwd: params?.cwd?.trim() ? expandUserPath(params.cwd) : process.cwd(),
         ...(resolvedProviderModel.model ? { model: resolvedProviderModel.model } : {}),
         ...(params?.isolation ? { isolation: params.isolation } : {}),
+        ...archiveOnFinish,
       },
     };
   };
@@ -3214,6 +3272,10 @@ function createToolCatalog(
         .record(z.string(), z.unknown())
         .optional()
         .describe("Provider-specific feature values, for example { fast_mode: true } for Codex."),
+      systemPrompt: z
+        .string()
+        .optional()
+        .describe("Optional system prompt applied to the new agent."),
     })
     .strict();
   const UpdateAgentSettingsInputSchema = z
@@ -3315,6 +3377,12 @@ function createToolCatalog(
       .trim()
       .min(1, "initialPrompt is required")
       .describe("Required first task to run immediately after creation."),
+    background: z
+      .boolean()
+      .optional()
+      .describe(
+        "Hide the agent from the UI. Inherits your visibility when omitted. Omit unless the user asks for a specific value.",
+      ),
   };
   const legacyCreateAgentPlacementFields = {
     relationship: AgentRelationshipInputSchema.describe(
@@ -3423,9 +3491,6 @@ function createToolCatalog(
     .object(legacyTopLevelCreateAgentInputSchema)
     .strict();
   const commonSendAgentPromptInputSchema = {
-    activeTurnBehavior: ActiveTurnBehaviorSchema.optional().describe(
-      'How to send into a running turn: "steer" joins it, falling back to interrupt when unavailable; "interrupt" replaces it. Defaults to steer for agent callers and interrupt otherwise.',
-    ),
     agentId: z.string(),
     prompt: z.string(),
     sessionMode: z.string().optional().describe("Optional mode to set before running the prompt."),
@@ -3439,6 +3504,9 @@ function createToolCatalog(
       .describe(
         "Run agent in background. Agent-scoped default is true so you can continue until the finish notification arrives. Set false only when you need a blocking response. This is run blocking, not workspace visibility.",
       ),
+    activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional().describe(
+      'Leave this out unless the message cannot wait. Default "queue": the message waits until the agent\'s running turn ends. "steer": the message joins the running turn; a provider that cannot steer interrupts the turn instead. "interrupt": the running turn stops and a new turn starts with the message. A steer or interrupt carries the messages you queued before it, in order.',
+    ),
     notifyOnFinish: z
       .boolean()
       .optional()
@@ -3456,6 +3524,9 @@ function createToolCatalog(
       .describe(
         "Run agent in background. If false (default), waits for completion or permission request. If true, returns immediately. This is run blocking, not workspace visibility (see create_workspace background).",
       ),
+    activeTurnBehavior: ActiveTurnBehaviorSchema.optional().describe(
+      'Default "interrupt": the running turn stops and a new turn starts with the prompt. "steer": the prompt joins the running turn; a provider that cannot steer interrupts the turn instead.',
+    ),
     notifyOnFinish: z
       .boolean()
       .optional()
@@ -3835,7 +3906,7 @@ function createToolCatalog(
             body,
             replyToMessageId,
             logger: childLogger,
-            listStoredAgents: () => agentStorage.list(),
+            listStoredAgents: () => agentStorage.listAll(),
             listLiveAgents: () => agentManager.listAgents(),
             resolveAgentIdentifier: options.resolveAgentIdentifier!,
             sendAgentMessage: options.sendAgentMessage!,
@@ -3882,7 +3953,7 @@ function createToolCatalog(
           .boolean()
           .optional()
           .describe(
-            "True hides the workspace from default lists and the sidebar while its contents remain durable and accessible; omit background to inherit your current workspace’s value (false without a caller), and override it only when the user explicitly asks.",
+            "Hide the workspace from the UI. Inherits your visibility when omitted. Omit unless the user asks for a specific value.",
           ),
         mode: z
           .enum(["branch-off", "checkout-branch", "checkout-pr"])
@@ -3952,10 +4023,12 @@ function createToolCatalog(
         if (!options.createDirectoryWorkspace) {
           throw new Error("Workspace provisioning is not configured");
         }
-        workspace = await options.createDirectoryWorkspace(cwd, title, projectId, {
-          background,
-          callerWorkspaceId: resolveCallerAgent()?.workspaceId,
-        });
+        workspace = await options.createDirectoryWorkspace(
+          cwd,
+          title,
+          projectId,
+          workspaceBackgroundIntent(background),
+        );
       } else {
         let cwd =
           path !== undefined || !projectId ? resolveScopedCwd(path, { required: true }) : null;
@@ -3986,8 +4059,7 @@ function createToolCatalog(
             ...(worktreeSlug ? { worktreeSlug } : {}),
             ...worktreeTarget,
             ...(title ? { title } : {}),
-            background,
-            callerWorkspaceId: resolveCallerAgent()?.workspaceId,
+            ...workspaceBackgroundIntent(background),
           },
         );
         if (!result.ok) {
@@ -4015,7 +4087,7 @@ function createToolCatalog(
       if (!options.workspaceRegistry) {
         throw new Error("Workspace registry is not configured");
       }
-      const workspaces = (await options.workspaceRegistry.list())
+      const workspaces = (await options.workspaceRegistry.listActive())
         .filter(
           (workspace) => !workspace.archivedAt && (includeBackground || !workspace.background),
         )
@@ -4075,7 +4147,7 @@ function createToolCatalog(
     {
       title: "Create agent",
       description:
-        "Create an agent. A role-bound Lead creating a Peer can pass an exact Human-approved launchProfileId, or omit it to use the Human-configured default Peer subrole and provider priority. Omit provider/settings when profile routing is configured because the resolved profile supplies them. Other agent-scoped creation can inherit the caller route. Top-level creation requires provider/model. An initial prompt is always required.",
+        "Create an agent. A role-bound Lead creating a Peer can pass an exact Human-approved launchProfileId, or omit it to use the Human-configured default Peer subrole and provider priority. Omit provider/settings when profile routing is configured because the resolved profile supplies them. Other agent-scoped creation can inherit the caller route. Top-level creation requires provider/model. For a different provider, set settings.modeId from inspect_provider; omission is accepted for targets with no modes and for unattended execution supported by the target. An initial prompt is always required.",
       inputSchema: createAgentInputSchema,
       outputSchema: {
         agentId: z.string(),
@@ -4138,7 +4210,10 @@ function createToolCatalog(
           launchProfile,
           assignmentNoWrite: isNoWritePeerAssignment(parsedArgs),
         });
-        const inheritedConfig = resolveInheritedProviderConfig(selectedProvider);
+        const inheritedConfig = resolveCreateAgentConfig(
+          selectedProvider,
+          parsedArgs.settings?.systemPrompt,
+        );
         workspaceRollbackTransferred = true;
         const {
           snapshot,
@@ -4179,7 +4254,7 @@ function createToolCatalog(
             createdDirectoryWorkspaceId: resolvedArgs.createdDirectoryWorkspaceId,
             launchProfile: launchProfileReceipt.launchProfile,
             thinking: launchSettings.thinkingOptionId,
-            features: launchSettings.featureValues,
+            providerOptions: launchSettings.featureValues,
             labels: {
               ...parsedArgs.labels,
               ...(callerAgentId && !resolvedArgs.detached && options.serverId
@@ -4189,7 +4264,10 @@ function createToolCatalog(
             mode: enforcedMode ?? launchSettings.requestedMode,
             promptFailure: "throw",
             unattended,
-            background: requestedBackground,
+            runInBackground: requestedBackground,
+            // Upstream visibility. Top-level `background` means run blocking instead.
+            background:
+              resolvedArgs.kind === "agent-scoped" ? resolvedArgs.parsedArgs.background : undefined,
             notifyOnFinish,
             detached: resolvedArgs.detached,
             callerAgentId,
@@ -4367,7 +4445,8 @@ function createToolCatalog(
         : parsedArgs.provider,
       requestedMode: launchProfile?.modeId ?? parsedArgs.settings?.modeId,
       thinkingOptionId: launchProfile?.thinkingOptionId ?? parsedArgs.settings?.thinkingOptionId,
-      featureValues: launchProfile?.featureValues ?? parsedArgs.settings?.features,
+      featureValues:
+        launchProfile?.options ?? launchProfile?.featureValues ?? parsedArgs.settings?.features,
     };
   }
 
@@ -4537,7 +4616,7 @@ function createToolCatalog(
       const createdDirectoryWorkspaceId = await options.ensureWorkspaceForCreate(
         cwd,
         firstAgentContext,
-        { callerWorkspaceId: resolveCallerAgent()?.workspaceId },
+        workspaceBackgroundIntent(undefined),
       );
       return {
         cwd,
@@ -4553,7 +4632,7 @@ function createToolCatalog(
       const createdDirectoryWorkspaceId = await options.ensureWorkspaceForCreate(
         cwd,
         firstAgentContext,
-        { callerWorkspaceId: resolveCallerAgent()?.workspaceId },
+        workspaceBackgroundIntent(undefined),
       );
       return {
         cwd,
@@ -4681,7 +4760,7 @@ function createToolCatalog(
       const createdDirectoryWorkspaceId = await options.ensureWorkspaceForCreate(
         cwd,
         firstAgentContext,
-        { callerWorkspaceId: resolveCallerAgent()?.workspaceId },
+        workspaceBackgroundIntent(undefined),
       );
       return {
         cwd,
@@ -4938,11 +5017,16 @@ function createToolCatalog(
     {
       title: "Send agent prompt",
       description:
-        "Send a task to a running agent. Agent-scoped callers run in background by default; top-level callers wait by default. Paseo supplies caller identity.",
+        scope === "agent"
+          ? "Send a message to another agent. The response returns at once. Its guidance says whether the message waits for the running turn to end, joins it, or interrupts it, and how to deliver a waiting message now. Leave activeTurnBehavior out unless the message cannot wait. The recipient reads your messages in the order you sent them. A steer the recipient has not read is lost if its turn stops or is interrupted, along with the messages it carried. Set background false only when you need a blocking response; that sends at once and interrupts a running turn unless activeTurnBehavior is steer. Paseo supplies caller identity."
+          : "Send a prompt to an agent. Top-level callers wait by default. A running turn is interrupted unless activeTurnBehavior is steer.",
       inputSchema: sendAgentPromptInputSchema,
       outputSchema: {
         success: z.boolean(),
         disposition: z.enum(["turn_started", "out_of_band", "steered"]).optional(),
+        deliveryStatus: z.literal("queued").optional(),
+        messageId: z.string().optional(),
+        activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional(),
         status: AgentStatusEnum,
         lastMessage: z.string().nullable().optional(),
         permission: AgentPermissionRequestPayloadSchema.nullable().optional(),
@@ -4956,7 +5040,7 @@ function createToolCatalog(
       sessionMode,
       background = Boolean(callerAgentId),
       notifyOnFinish = Boolean(callerAgentId),
-      activeTurnBehavior = callerAgentId ? "steer" : "interrupt",
+      activeTurnBehavior,
     }) => {
       await assertAgentScopedRoleTopologyAuthorized({
         agentStorage,
@@ -4976,27 +5060,88 @@ function createToolCatalog(
         logger: childLogger,
         resolveCouncilSeatProjection: options.resolveCouncilSeatProjection,
       };
-      let finishWatch: FinishNotificationWatch | null = null;
+      const finishWatch: FinishNotificationWatch | null =
+        shouldNotifyOnFinish && callerAgentId
+          ? await registerFinishNotificationWatch(finishNotificationDependencies, {
+              childAgentId: agentId,
+              callerAgentId,
+              requireParentOwnership: true,
+            })
+          : null;
       let finishWatchStop: (() => void) | null = null;
-      if (shouldNotifyOnFinish && callerAgentId) {
-        finishWatch = await registerFinishNotificationWatch(finishNotificationDependencies, {
-          childAgentId: agentId,
-          callerAgentId,
-          requireParentOwnership: true,
-        });
-        // Register and subscribe before dispatch so a turn that starts and
-        // finishes quickly still produces a durable observed-run receipt.
-        finishWatchStop = attachFinishNotificationWatch(finishNotificationDependencies, {
+      // Subscribe before dispatch so a turn that starts and finishes quickly still produces a
+      // durable observed-run receipt.
+      const armFinishWatch = (): void => {
+        if (!finishWatch) return;
+        finishWatchStop ??= attachFinishNotificationWatch(finishNotificationDependencies, {
           childAgentId: agentId,
           watch: finishWatch,
         });
+      };
+      const cancelFinishWatch = async (): Promise<void> => {
+        if (!finishWatch) return;
+        finishWatchStop?.();
+        finishWatchStop = null;
+        await cancelFinishNotificationWatch(finishNotificationDependencies, {
+          childAgentId: agentId,
+          watch: finishWatch,
+        });
+      };
+      const dropFinishWatch = (): void => {
+        void cancelFinishWatch().catch((error) =>
+          childLogger.error({ err: error, agentId }, "Failed to cancel finish notification watch"),
+        );
+      };
+
+      if (callerAgentId && background) {
+        const receipt = await (async () => {
+          try {
+            // Delivery checks the lease again; this keeps the caller's rejection synchronous.
+            assertAgentPromptLease(await agentStorage.get(agentId));
+            return agentMessages().enqueue({
+              recipientId: agentId,
+              prompt,
+              source: {
+                kind: "agent-message",
+                agentId: callerAgentId,
+                title: resolveCallerAgent()?.config.title ?? undefined,
+              },
+              sessionMode,
+              activeTurnBehavior,
+              // Arm at dispatch, not at admission: a queued message must not report the
+              // turn that was already running when it was sent.
+              beforeDispatch: armFinishWatch,
+              onDispatch: (disposition) => {
+                if (disposition === "out_of_band") dropFinishWatch();
+              },
+            });
+          } catch (error) {
+            await cancelFinishWatch();
+            throw error;
+          }
+        })();
+        void receipt.dispatched.catch(dropFinishWatch);
+        return {
+          content: [],
+          structuredContent: ensureValidJson({
+            success: true,
+            deliveryStatus: receipt.status,
+            messageId: receipt.messageId,
+            activeTurnBehavior: receipt.activeTurnBehavior,
+            status: agentManager.getAgent(agentId)?.lifecycle ?? "idle",
+            guidance: shouldNotifyOnFinish
+              ? `${receipt.guidance} ${PROMPTED_AGENT_NOTIFICATION_GUIDANCE}`
+              : receipt.guidance,
+          }),
+        };
       }
 
-      // Keep the durable intent for restart reconciliation: a send failure
-      // may occur after the manager accepted the run but before this call
-      // receives its dispatch receipt. No idle snapshot is treated as a
-      // finish without the persisted observed-run proof.
+      armFinishWatch();
+      // Keep the durable intent for restart reconciliation: a send failure may occur after the
+      // manager accepted the run but before this call receives its dispatch receipt. No idle
+      // snapshot is treated as a finish without the persisted observed-run proof.
       const dispatchResult = await sendPromptToAgent({
+        agentMessages: agentMessages(),
         agentManager,
         agentStorage,
         agentId,
@@ -5011,13 +5156,8 @@ function createToolCatalog(
         }
         throw error;
       });
-      if (finishWatch && dispatchResult.disposition === "out_of_band") {
-        finishWatchStop?.();
-        finishWatchStop = null;
-        await cancelFinishNotificationWatch(finishNotificationDependencies, {
-          childAgentId: agentId,
-          watch: finishWatch,
-        });
+      if (dispatchResult.disposition === "out_of_band") {
+        await cancelFinishWatch();
       }
 
       // If not running in background, wait for completion
@@ -5038,7 +5178,7 @@ function createToolCatalog(
 
       // Return once the provider has accepted the turn, so the status reports it running.
       if (dispatchResult.disposition === "turn_started") {
-        await waitForAgentRunStartWithTimeout(agentManager, agentId);
+        await waitForAgentRunStartWithTimeout(agentManager, agentId, dispatchResult.started);
       }
       const currentSnapshot = agentManager.getAgent(agentId);
 
@@ -5048,13 +5188,33 @@ function createToolCatalog(
         status: currentSnapshot?.lifecycle ?? "idle",
         lastMessage: null,
         permission: null,
-        guidance: shouldNotifyOnFinish
-          ? PROMPTED_AGENT_NOTIFICATION_GUIDANCE
-          : "Dispatch acknowledged. Observe completion using get_agent_status/get_agent_activity or SDK/RPC subscriptions and wait APIs.",
+        guidance:
+          "Dispatch acknowledged. Observe completion using get_agent_status/get_agent_activity or SDK/RPC subscriptions and wait APIs.",
       };
       return { content: [], structuredContent: ensureValidJson(responseData) };
     },
   );
+
+  // Match the WebSocket snapshot: idle agents can still own background work.
+  async function projectLiveAgent(agent: ManagedAgent) {
+    const snapshot = await serializeSnapshotWithMetadata(
+      agentStorage,
+      agent,
+      childLogger,
+      agentManager.getTimeline(agent.id),
+    );
+    const backgroundWork = agentManager.getAgentBackgroundWorkSummary(agent.id);
+    return backgroundWork ? { ...snapshot, backgroundWork } : snapshot;
+  }
+
+  function projectStoredAgent(record: StoredAgentRecord) {
+    return buildStoredAgentPayload(
+      record,
+      new Set(providerSnapshotManager.listRegisteredProviderIds()),
+      (provider, own) => agentManager.effectiveOptionsFor(provider, own),
+      agentManager.getAgentBackgroundWorkSummary(record.id),
+    );
+  }
 
   registerTool(
     "get_agent_status",
@@ -5073,12 +5233,7 @@ function createToolCatalog(
     async ({ agentId }) => {
       const snapshot = agentManager.getAgent(agentId);
       if (snapshot) {
-        const structuredSnapshot = await serializeSnapshotWithMetadata(
-          agentStorage,
-          snapshot,
-          childLogger,
-          agentManager.getTimeline(snapshot.id),
-        );
+        const structuredSnapshot = await projectLiveAgent(snapshot);
         return {
           content: [],
           structuredContent: ensureValidJson({
@@ -5093,10 +5248,7 @@ function createToolCatalog(
         throw new PaseoToolInputError(`Agent ${agentId} not found`);
       }
 
-      const structuredSnapshot = buildStoredAgentPayload(
-        record,
-        new Set(providerSnapshotManager.listRegisteredProviderIds()),
-      );
+      const structuredSnapshot = projectStoredAgent(record);
       return {
         content: [],
         structuredContent: ensureValidJson({
@@ -5147,18 +5299,8 @@ function createToolCatalog(
         manager: agentManager,
         storage: agentStorage,
         workspaces: options.workspaceRegistry,
-        projectLive: (snapshot) =>
-          serializeSnapshotWithMetadata(
-            agentStorage,
-            snapshot,
-            childLogger,
-            agentManager.getTimeline(snapshot.id),
-          ),
-        projectStored: (record) =>
-          buildStoredAgentPayload(
-            record,
-            new Set(providerSnapshotManager.listRegisteredProviderIds()),
-          ),
+        projectLive: projectLiveAgent,
+        projectStored: projectStoredAgent,
         isProviderVisible: () => true,
         isStoredProviderAvailable: (record) =>
           isStoredAgentProviderAvailable(
@@ -5284,9 +5426,7 @@ function createToolCatalog(
         await agentManager.setAgentThinkingOption(agentId, settings.thinkingOptionId);
       }
       if (settings?.features) {
-        for (const [featureId, value] of Object.entries(settings.features)) {
-          await agentManager.setAgentFeature(agentId, featureId, value);
-        }
+        await agentManager.setAgentOptions(agentId, settings.features);
       }
 
       if (name !== undefined || labels !== undefined) {
@@ -5513,6 +5653,7 @@ function createToolCatalog(
       const workspaceId = await resolveTerminalWorkspaceId(resolvedCwd);
 
       const terminal = await terminalManager.createTerminal({
+        origin: { source: "agent" },
         cwd: resolvedCwd,
         workspaceId,
         ...(name?.trim() ? { name: name.trim() } : {}),
@@ -5666,13 +5807,30 @@ function createToolCatalog(
           ),
           cwd: z.string().optional(),
           isolation: z.enum(["local", "worktree"]).optional(),
+          archiveOnFinish: z
+            .boolean()
+            .optional()
+            .describe(
+              "Archive each run's workspace and agent when the run ends. Defaults to true; pass false to keep them active.",
+            ),
           maxRuns: z.number().int().positive().optional(),
           expiresIn: scheduleDurationInputSchema.optional(),
         })
         .superRefine(addScheduleCadenceIssue),
       outputSchema: ScheduleSummarySchema.shape,
     },
-    async ({ prompt, cron, timezone, name, provider, cwd, isolation, maxRuns, expiresIn }) => {
+    async ({
+      prompt,
+      cron,
+      timezone,
+      name,
+      provider,
+      cwd,
+      isolation,
+      archiveOnFinish,
+      maxRuns,
+      expiresIn,
+    }) => {
       if (!scheduleService) {
         throw new Error("Schedule service is not configured");
       }
@@ -5684,7 +5842,7 @@ function createToolCatalog(
           cron,
           ...(timezone !== undefined ? { timezone } : {}),
         }),
-        target: resolveNewAgentScheduleTarget({ provider, cwd, isolation }),
+        target: resolveNewAgentScheduleTarget({ provider, cwd, isolation, archiveOnFinish }),
         ...(name?.trim() ? { name: name.trim() } : {}),
         ...(maxRuns === undefined ? {} : { maxRuns }),
         ...(expiresAt === undefined ? {} : { expiresAt }),
@@ -5696,6 +5854,67 @@ function createToolCatalog(
       };
     },
   );
+
+  if (options.changeRequestWatches) {
+    const watches = options.changeRequestWatches;
+    const inputSchema = {
+      url: z
+        .string()
+        .trim()
+        .min(1)
+        .describe("URL of a pull request or merge request on a supported forge."),
+    };
+    registerTool(
+      "subscribe_change_request",
+      {
+        title: "Watch change request",
+        description:
+          "Watch a pull request or merge request for check failures, passing checks, new comments, reviews, approvals, and closure. Returns the current state and sends future updates after your current turn.",
+        inputSchema,
+        outputSchema: {
+          url: z.string(),
+          ...changeRequestStatusSchema.shape,
+          subscribed: z.boolean(),
+          stale: z
+            .boolean()
+            .describe("The last stored status is shown because a fresh read is pending or failed."),
+        },
+      },
+      async ({ url }) => {
+        if (!callerAgentId) {
+          throw new PaseoToolInputError(
+            "subscribe_change_request requires an agent-scoped session",
+          );
+        }
+        resolveCallerAgent();
+        return {
+          content: [],
+          structuredContent: ensureValidJson(await watches.subscribe(callerAgentId, url)),
+        };
+      },
+    );
+    registerTool(
+      "unsubscribe_change_request",
+      {
+        title: "Stop watching change request",
+        description: "Stop your watch and discard its unsent updates.",
+        inputSchema,
+        outputSchema: { url: z.string(), removed: z.boolean() },
+      },
+      async ({ url }) => {
+        if (!callerAgentId) {
+          throw new PaseoToolInputError(
+            "unsubscribe_change_request requires an agent-scoped session",
+          );
+        }
+        resolveCallerAgent();
+        return {
+          content: [],
+          structuredContent: ensureValidJson(await watches.unsubscribe(callerAgentId, url)),
+        };
+      },
+    );
+  }
 
   registerTool(
     "create_heartbeat",
@@ -5943,6 +6162,10 @@ function createToolCatalog(
             .optional()
             .describe("New mode for new-agent target (null to clear)."),
           cwd: z.string().trim().min(1).optional().describe("New cwd for new-agent target."),
+          archiveOnFinish: z
+            .boolean()
+            .optional()
+            .describe("Archive the workspace and agent of later runs when each run ends."),
           expiresIn: scheduleDurationInputSchema
             .optional()
             .describe("New relative expiry duration (for example: 1h, 2d)."),
@@ -6084,6 +6307,9 @@ function createToolCatalog(
         "a specific route, or omit it to let the daemon resolve the configured default subrole. " +
         "Profile peerSubrole, notes, and priority are routing guidance " +
         "only; they cannot grant role, mutation, delegation, plugin, or acceptance authority. " +
+        "Callers without a role copy `provider`, `model`, `modeId`, `thinkingOptionId`, " +
+        "`systemPrompt` (as `settings.systemPrompt`), and `options` (as `settings.features`) " +
+        "into create_agent. " +
         "Returns an empty list when no eligible profiles are configured.",
       inputSchema: {},
       outputSchema: {
@@ -6164,13 +6390,13 @@ function createToolCatalog(
         throw new PaseoToolInputError(entry.error ?? `Provider '${providerId}' is unavailable`);
       }
       const selectedModel = settings?.model ?? resolvedProviderModel.model;
-      const features = await agentManager.listDraftFeatures({
+      const { controls, options: effectiveOptions } = await agentManager.listDraftControls({
         provider: providerId,
         cwd: resolvedCwd,
         ...(settings?.modeId ? { modeId: settings.modeId } : {}),
         ...(selectedModel ? { model: selectedModel } : {}),
         ...(settings?.thinkingOptionId ? { thinkingOptionId: settings.thinkingOptionId } : {}),
-        ...(settings?.features ? { featureValues: settings.features } : {}),
+        ...(settings?.features ? { providerOptions: settings.features } : {}),
       });
       return {
         content: [],
@@ -6182,7 +6408,7 @@ function createToolCatalog(
           status: summary.status,
           modes: summary.modes,
           selectedModel: selectedModel ?? null,
-          features,
+          features: featuresFromControls({ controls, options: effectiveOptions }),
         }),
       };
     },
@@ -6318,6 +6544,14 @@ function createToolCatalog(
     },
   );
 
+  registerPluginTools({
+    agentManager,
+    callerAgentId,
+    scope,
+    tools,
+    builtinNames,
+    policy: options.paseoToolPolicy,
+  });
   return toCatalog();
 }
 
@@ -6356,14 +6590,28 @@ function archiveWorktreeDependencies(
   if (!options.clearWorkspaceArchiving) {
     throw new Error("Workspace archiving clearer is required to archive worktrees");
   }
+  if (!options.assertWorkspaceAutomationAllowed) {
+    throw new Error("Workspace automation gate is required to archive worktrees");
+  }
+  if (!options.isCheckoutUntrusted) {
+    throw new Error("Checkout trust lookup is required to archive worktrees");
+  }
   return {
+    lifecycle: options.lifecycle ?? null,
     paseoHome: options.paseoHome,
     paseoWorktreesBaseRoot: options.worktreesRoot,
+    worktreeManagers: options.worktreeManagers,
+    workspaceArchiveOperations: options.workspaceArchiveOperations,
+    assertWorkspaceAutomationAllowed: options.assertWorkspaceAutomationAllowed,
+    isCheckoutUntrusted: options.isCheckoutUntrusted,
     github: options.github,
     workspaceGitService: options.workspaceGitService,
     agentManager: context.agentManager,
     agentStorage: context.agentStorage,
     findWorkspaceIdForCwd: options.findWorkspaceIdForCwd,
+    ...(options.workspaceRegistry
+      ? { getWorkspace: (workspaceId: string) => options.workspaceRegistry!.get(workspaceId) }
+      : {}),
     listActiveWorkspaces: options.listActiveWorkspaces,
     archiveWorkspaceRecord: options.archiveWorkspaceRecord,
     emitWorkspaceUpdatesForWorkspaceIds: options.emitWorkspaceUpdatesForWorkspaceIds,

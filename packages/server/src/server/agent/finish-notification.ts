@@ -1076,7 +1076,7 @@ export async function resumePendingFinishNotificationDeliveries(
 ): Promise<() => void> {
   const stopDelivery = await deliveryChannelFor(dependencies).resumePendingDeliveries();
   const stopWatches: Array<() => void> = [];
-  const allRecords = await dependencies.agentStorage.list();
+  const allRecords = await dependencies.agentStorage.listAll();
   // Deliveries are recorded on the CALLER's record (see the module-level
   // doc comment), never on the child being watched. Checking `record` here
   // (the child) always finds zero deliveries and makes this reconciliation

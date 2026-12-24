@@ -224,6 +224,6 @@ describe("FileAgentTimelineStore", () => {
     await store.appendCommitted("agent", user("hello"));
 
     expect(await readdir(timelineDirectory)).toEqual(["agent"]);
-    expect(await new AgentStorage(agentStorageDirectory, createTestLogger()).list()).toEqual([]);
+    expect(await new AgentStorage(agentStorageDirectory, createTestLogger()).listAll()).toEqual([]);
   });
 });

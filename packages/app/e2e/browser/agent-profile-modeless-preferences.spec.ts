@@ -49,7 +49,7 @@ async function readProviderFeaturePreferences(page: Page, provider: string): Pro
       const raw = localStorage.getItem(preferencesKey);
       if (!raw) return null;
       const preferences = JSON.parse(raw) as FormPreferences;
-      return preferences.providerPreferences?.[providerId]?.featureValues ?? null;
+      return preferences.providerPreferences?.[providerId]?.options ?? null;
     },
     { preferencesKey: CREATE_AGENT_PREFERENCES_KEY, providerId: provider },
   );
@@ -103,7 +103,7 @@ test.describe("Agent profiles repair modeless preferences within provider policy
         provider: featureProviderId,
         model: featureModelId,
         modeId: "full-access",
-        featureValues: { fast_mode: true },
+        options: { fast_mode: true },
       },
     ]);
     const provider = await seedModelProvider({
@@ -144,7 +144,7 @@ test.describe("Agent profiles repair modeless preferences within provider policy
           provider: featureProviderId,
           model: featureModelId,
           modeId: "full-access",
-          featureValues: { fast_mode: true },
+          providerOptions: { fast_mode: true },
         },
       });
     } finally {

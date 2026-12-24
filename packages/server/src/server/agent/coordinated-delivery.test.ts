@@ -57,7 +57,7 @@ function createHarness(
       upsert: vi.fn(async (record: StoredAgentRecord) => {
         records.set(record.id, record as TestRecord);
       }),
-      list: vi.fn(async () => Array.from(records.values())),
+      listAll: vi.fn(async () => Array.from(records.values())),
     },
     agentManager: {
       getAgent: vi.fn(() => null),

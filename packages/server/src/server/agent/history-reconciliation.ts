@@ -1,11 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 
-import type { AgentTimelineItem } from "./agent-sdk-types.js";
+import type { AgentMetric, AgentTimelineItem } from "./agent-sdk-types.js";
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
 
 export interface ProviderHistoryTimelineEntry {
   item: AgentTimelineItem;
   timestamp?: string;
+  turnMetrics?: AgentMetric[];
 }
 
 /** Reconciles canonical metadata onto provider-ordered history without inventing membership. */
@@ -41,9 +42,13 @@ export function reconcileProviderHistory(
           emittedCanonicalIndexes.add(candidate.canonicalIndex);
         }
       }
-      rows.push(
-        match.transferProviderIdentity ? mergeMatchedRow(match.row, entry) : { ...match.row },
-      );
+      const matched = match.transferProviderIdentity
+        ? mergeMatchedRow(match.row, entry)
+        : match.row;
+      rows.push({
+        ...matched,
+        ...(entry.turnMetrics ? { turnMetrics: entry.turnMetrics } : {}),
+      });
       emittedCanonicalIndexes.add(match.canonicalIndex);
       continue;
     }
@@ -51,6 +56,7 @@ export function reconcileProviderHistory(
       seq: 0,
       timestamp: entry.timestamp ?? new Date(0).toISOString(),
       item: entry.item,
+      ...(entry.turnMetrics ? { turnMetrics: entry.turnMetrics } : {}),
     });
   }
 

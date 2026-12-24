@@ -144,6 +144,10 @@ class NonSlpCatalogManager {
 
   constructor(private readonly binding: NonNullable<StoredAgentRecord["roleBinding"]>) {}
 
+  getPluginTools(): [] {
+    return [];
+  }
+
   getRoleBindingForToolCatalog(agentId: string) {
     return agentId === FIXTURE_CALLER_ID ? this.binding : undefined;
   }

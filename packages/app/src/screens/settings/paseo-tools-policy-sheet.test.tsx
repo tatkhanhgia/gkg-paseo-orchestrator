@@ -35,6 +35,10 @@ vi.mock("@getpaseo/protocol/paseo-tool-manifest", () => ({
 }));
 
 vi.mock("react-native", () => ({
+  Platform: {
+    OS: "web",
+    select: (spec: { web?: unknown; default?: unknown }) => spec.web ?? spec.default,
+  },
   View: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
     React.createElement("div", { "data-testid": testID }, children),
   Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>

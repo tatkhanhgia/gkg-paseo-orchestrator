@@ -139,7 +139,7 @@ export interface PendingDeliveryChannelConfig<TItem> {
 
 export interface PendingDeliveryChannelDependencies {
   agentManager: Pick<AgentManager, "getAgent" | "hasInFlightRun" | "subscribe">;
-  agentStorage: Pick<AgentStorage, "get" | "list">;
+  agentStorage: Pick<AgentStorage, "get" | "listAll">;
   logger: Logger;
 }
 
@@ -283,7 +283,7 @@ export function createPendingDeliveryChannel<TItem>(
 
   async function resumePendingDeliveries(): Promise<() => void> {
     const scheduledAgentIds: string[] = [];
-    for (const record of await dependencies.agentStorage.list()) {
+    for (const record of await dependencies.agentStorage.listAll()) {
       if (config.getPending(record).length === 0) continue;
       scheduledAgentIds.push(record.id);
       scheduleDelivery(record.id);

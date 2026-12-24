@@ -9,6 +9,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import {
   Client as ModernMcpClient,
   StreamableHTTPClientTransport as ModernStreamableHTTPClientTransport,
+  Client as StandardMcpClient,
+  StreamableHTTPClientTransport as StandardMcpHttpTransport,
+  type VersionNegotiationMode,
 } from "@modelcontextprotocol/client";
 import pino from "pino";
 
@@ -180,12 +183,12 @@ function roleAssignment(
   };
 }
 
-interface OfflineMcpDaemon {
-  client: McpClient;
+interface OfflineDaemon {
+  mcpUrl: string;
   stop: () => Promise<void>;
 }
 
-async function startOfflineMcpDaemon(): Promise<OfflineMcpDaemon> {
+async function startOfflineDaemon(logger = pino({ level: "silent" })): Promise<OfflineDaemon> {
   const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-home-"));
   const staticDir = await mkdtemp(path.join(os.tmpdir(), "paseo-static-"));
   const removeDirectories = async () => {
@@ -205,26 +208,89 @@ async function startOfflineMcpDaemon(): Promise<OfflineMcpDaemon> {
       agentClients: createTestAgentClients(),
       agentStoragePath: path.join(paseoHome, "agents"),
     },
-    pino({ level: "silent" }),
+    logger,
   ).catch(async (error: unknown) => {
     await removeDirectories();
     throw error;
   });
+  const stop = async () => {
+    await daemon.stop();
+    await removeDirectories();
+  };
   try {
     await daemon.start();
-    const client = await createMcpClient(`http://127.0.0.1:${port}/mcp/agents`);
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+  return { mcpUrl: `http://127.0.0.1:${port}/mcp/agents`, stop };
+}
+
+interface OfflineMcpDaemon {
+  client: McpClient;
+  stop: () => Promise<void>;
+}
+
+async function startOfflineMcpDaemon(): Promise<OfflineMcpDaemon> {
+  const daemon = await startOfflineDaemon();
+  try {
+    const client = await createMcpClient(daemon.mcpUrl);
     return {
       client,
       stop: async () => {
         await client.close();
         await daemon.stop();
-        await removeDirectories();
       },
     };
   } catch (error) {
     await daemon.stop();
-    await removeDirectories();
     throw error;
+  }
+}
+
+interface CapturedLog {
+  level: number;
+  msg?: string;
+}
+
+function createCapturingLogger(): { logger: pino.Logger; logs: CapturedLog[] } {
+  const logs: CapturedLog[] = [];
+  const logger = pino(
+    { level: "warn" },
+    {
+      write: (line: string) => {
+        logs.push(JSON.parse(line) as CapturedLog);
+      },
+    },
+  );
+  return { logger, logs };
+}
+
+interface StandardMcpSession {
+  negotiatedProtocolVersion: string | undefined;
+  toolNames: string[];
+  listWorkspacesResult: unknown;
+}
+
+async function runStandardMcpSession(
+  mcpUrl: string,
+  mode: VersionNegotiationMode,
+): Promise<StandardMcpSession> {
+  const client = new StandardMcpClient(
+    { name: "agent-mcp-e2e", version: "0.0.0" },
+    { versionNegotiation: { mode } },
+  );
+  await client.connect(new StandardMcpHttpTransport(new URL(mcpUrl)));
+  try {
+    const tools = await client.listTools();
+    const workspaces = await client.callTool({ name: "list_workspaces", arguments: {} });
+    return {
+      negotiatedProtocolVersion: client.getNegotiatedProtocolVersion(),
+      toolNames: tools.tools.map((tool) => tool.name),
+      listWorkspacesResult: workspaces.structuredContent,
+    };
+  } finally {
+    await client.close();
   }
 }
 
@@ -496,7 +562,7 @@ describe("agent MCP end-to-end (offline)", () => {
       expect(peerTwo?.labels?.["paseo.parent-agent-id"]).toBe(leadTwoId);
 
       for (const deniedRole of ["lead", "supervisor", undefined] as const) {
-        const recordCountBefore = (await daemon.agentStorage.list()).length;
+        const recordCountBefore = (await daemon.agentStorage.listAll()).length;
         const launchCountBefore = recorder.recordedLaunches.length;
         await expectMcpToolRejection(
           () =>
@@ -511,7 +577,7 @@ describe("agent MCP end-to-end (offline)", () => {
             }),
           "A role-bound Lead may create only a role-bound Peer",
         );
-        expect((await daemon.agentStorage.list()).length).toBe(recordCountBefore);
+        expect((await daemon.agentStorage.listAll()).length).toBe(recordCountBefore);
         expect(recorder.recordedLaunches).toHaveLength(launchCountBefore);
       }
 
@@ -533,7 +599,7 @@ describe("agent MCP end-to-end (offline)", () => {
           }),
         "Tool read_room not found",
       );
-      const peerRecordCountBefore = (await daemon.agentStorage.list()).length;
+      const peerRecordCountBefore = (await daemon.agentStorage.listAll()).length;
       const peerLaunchCountBefore = recorder.recordedLaunches.length;
       await expectMcpToolRejection(
         () =>
@@ -548,10 +614,10 @@ describe("agent MCP end-to-end (offline)", () => {
           }),
         "Tool create_agent not found",
       );
-      expect((await daemon.agentStorage.list()).length).toBe(peerRecordCountBefore);
+      expect((await daemon.agentStorage.listAll()).length).toBe(peerRecordCountBefore);
       expect(recorder.recordedLaunches).toHaveLength(peerLaunchCountBefore);
 
-      const supervisorRecordCountBefore = (await daemon.agentStorage.list()).length;
+      const supervisorRecordCountBefore = (await daemon.agentStorage.listAll()).length;
       const supervisorLaunchCountBefore = recorder.recordedLaunches.length;
       await expectMcpToolRejection(
         () =>
@@ -566,7 +632,7 @@ describe("agent MCP end-to-end (offline)", () => {
           }),
         "A role-bound Supervisor may create only a role-bound Lead under a Human-issued delegation assignment",
       );
-      expect((await daemon.agentStorage.list()).length).toBe(supervisorRecordCountBefore);
+      expect((await daemon.agentStorage.listAll()).length).toBe(supervisorRecordCountBefore);
       expect(recorder.recordedLaunches).toHaveLength(supervisorLaunchCountBefore);
 
       const allowedPrompt = await leadOneClient.callTool({
@@ -1387,4 +1453,43 @@ describe("agent MCP end-to-end (offline)", () => {
       await rm(repoRoot, { recursive: true, force: true });
     }
   }, 60_000);
+});
+
+describe("agent MCP protocol negotiation", () => {
+  test("a client pinned to 2026-07-28 lists and calls tools", async () => {
+    const daemon = await startOfflineDaemon();
+    try {
+      const session = await runStandardMcpSession(daemon.mcpUrl, { pin: "2026-07-28" });
+      expect(session.negotiatedProtocolVersion).toBe("2026-07-28");
+      expect(session.toolNames).toEqual(expect.arrayContaining(["create_agent", "update_agent"]));
+      expect(session.listWorkspacesResult).toMatchObject({ workspaces: [] });
+    } finally {
+      await daemon.stop();
+    }
+  }, 30_000);
+
+  test("an auto-negotiating client settles on 2026-07-28 without transport errors", async () => {
+    const { logger, logs } = createCapturingLogger();
+    const daemon = await startOfflineDaemon(logger);
+    try {
+      const session = await runStandardMcpSession(daemon.mcpUrl, "auto");
+      expect(session.negotiatedProtocolVersion).toBe("2026-07-28");
+      expect(session.listWorkspacesResult).toMatchObject({ workspaces: [] });
+      expect(logs.filter((log) => log.msg === "Agent MCP transport error")).toEqual([]);
+    } finally {
+      await daemon.stop();
+    }
+  }, 30_000);
+
+  test("a legacy client still initializes over a 2025 protocol version", async () => {
+    const daemon = await startOfflineDaemon();
+    try {
+      const session = await runStandardMcpSession(daemon.mcpUrl, "legacy");
+      expect(session.negotiatedProtocolVersion).toMatch(/^2025-/);
+      expect(session.toolNames).toEqual(expect.arrayContaining(["create_agent", "update_agent"]));
+      expect(session.listWorkspacesResult).toMatchObject({ workspaces: [] });
+    } finally {
+      await daemon.stop();
+    }
+  }, 30_000);
 });

@@ -161,7 +161,7 @@ function CoordinationSignalResolveButton({
 
   return (
     <Button
-      size="xs"
+      size="sm"
       variant="outline"
       loading={isLoading}
       disabled={isRowBusy}
@@ -329,7 +329,7 @@ function CoordinationSignalRow({
         {signal.lastOccurredAt ? ` · ${formatLastOccurredAt(signal.lastOccurredAt, t)}` : ""}
       </Text>
       <Button
-        size="xs"
+        size="sm"
         variant="ghost"
         onPress={toggleDetails}
         testID={`coordination-signal-${signal.id}-details-toggle`}
@@ -437,7 +437,7 @@ export function CoordinationSignalsSection({
       </ScrollView>
       {history.length > 0 ? (
         <Button
-          size="xs"
+          size="sm"
           variant="ghost"
           onPress={toggleHistoryExpanded}
           testID="coordination-signals-history-toggle"

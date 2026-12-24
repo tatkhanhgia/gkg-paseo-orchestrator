@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { UserComposerAttachment } from "@/attachments/types";
 import type { TextReplacement } from "@/composer/types";
 import type { DraftAgentControlsProps, DraftAgentTextFeature } from "@/composer/agent-controls";
 import type { ExternalEffectCatalogEntry } from "@getpaseo/protocol/external-effect-catalog";
-import type { DraftCommandTarget } from "@/hooks/use-agent-commands-query";
+import type { DraftCommandTarget } from "@/agent-commands";
 import {
   useAgentFormState,
   type CreateAgentInitialValues,
   type UseAgentFormStateResult,
 } from "@/hooks/use-agent-form-state";
-import { useDraftAgentFeatures } from "@/hooks/use-draft-agent-features";
+import { useDraftProviderOptions } from "@/hooks/use-draft-provider-options";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useRoleProfiles } from "@/hooks/use-role-profiles";
 import {
@@ -20,7 +21,6 @@ import {
 } from "@/composer/draft/external-effects";
 import {
   buildDraftAgentControls,
-  hasDraftContent,
   resolveDraftKey,
   type DraftKeyInput,
 } from "@/composer/draft/input-draft-core";
@@ -31,7 +31,8 @@ import {
   resolveEffectiveComposerThinkingOptionId,
   type ProviderSelectionState,
 } from "@/provider-selection/provider-selection";
-import { useDraftStore } from "@/stores/draft-store";
+import { findThinkingOptionReplacement } from "@/provider-selection/resolve-agent-form";
+import { useDraftStore, type DraftInput } from "@/stores/draft-store";
 import {
   isProviderRoleBindingSupportedForRole,
   type PaseoRoleId,
@@ -41,7 +42,7 @@ import {
   isAssignmentEffectAllowedForRole,
   type AssignmentEffectClass,
 } from "@getpaseo/protocol/assignment-contract";
-import type { AgentFeature, AgentProvider } from "@getpaseo/protocol/agent-types";
+import type { AgentFeature } from "@getpaseo/protocol/agent-types";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
 import { useShallow } from "zustand/shallow";
 import type { ComposerTextSource } from "@/composer/text-source";
@@ -114,6 +115,8 @@ export interface BeadsIssueGrantOption {
   label: string;
 }
 
+const NO_METADATA: Record<string, JsonValue> = {};
+
 type AttachmentUpdater =
   | UserComposerAttachment[]
   | ((prev: UserComposerAttachment[]) => UserComposerAttachment[]);
@@ -121,7 +124,9 @@ type AttachmentUpdater =
 interface AgentInputDraftComposerOptions {
   initialServerId: string | null;
   initialValues?: CreateAgentInitialValues;
-  initialFeatureValues?: Record<string, unknown>;
+  initialProviderOptions?: Record<string, unknown>;
+  /** Which composer a plugin's `useComposer()` reports. */
+  context?: "draft" | "new-workspace";
   isVisible?: boolean;
   lockedWorkingDir?: string;
   beadsIssueOptions?: readonly BeadsIssueGrantOption[];
@@ -159,7 +164,9 @@ type DraftComposerState = UseAgentFormStateResult & {
   effectiveModeId: string;
   effectiveModelId: string;
   effectiveThinkingOptionId: string;
-  featureValues: Record<string, unknown> | undefined;
+  providerOptions: Record<string, unknown> | undefined;
+  /** What plugins set on the agent this draft creates. */
+  metadata: Record<string, JsonValue>;
   agentControls: DraftAgentControlsProps;
   commandDraft: DraftCommandTarget;
   selectedRole: PaseoRoleId | null;
@@ -191,7 +198,7 @@ function useBeadsIssueGrantControl(
     const initialIssueId = initialIssueIds?.[0]?.trim() ?? "";
     return initialIssueId || null;
   });
-  const feature = useMemo<AgentFeature | null>(
+  const feature = useMemo<Extract<AgentFeature, { type: "select" }> | null>(
     () =>
       selectedRole === "peer"
         ? {
@@ -349,21 +356,8 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
   );
 
   const saveDraft = useCallback(
-    (
-      update: (draft: { text: string; attachments: UserComposerAttachment[] }) => {
-        text: string;
-        attachments: UserComposerAttachment[];
-      },
-    ) => {
-      const store = useDraftStore.getState();
-      const current = store.getDraftInput(draftKey) ?? { text: "", attachments: [] };
-      const next = update(current);
-      if (!hasDraftContent(next)) {
-        store.clearDraftInput({ draftKey, lifecycle: "abandoned" });
-        return;
-      }
-      store.saveDraftInput({ draftKey, draft: next });
-    },
+    (update: (draft: DraftInput) => DraftInput) =>
+      useDraftStore.getState().updateDraftInput({ draftKey, update }),
     [draftKey],
   );
 
@@ -374,6 +368,20 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
       }),
     [draftKey],
   );
+
+  // Text another module put in the draft (a plugin writing to a composer that is not on screen)
+  // reaches the input the way a rewind restore does.
+  const replacementRequest = useDraftStore(
+    (state) => state.textReplacementRequestByDraftKey[draftKey] ?? 0,
+  );
+  const shownReplacementRequestRef = useRef({ draftKey, request: replacementRequest });
+  useEffect(() => {
+    const shown = shownReplacementRequestRef.current;
+    if (shown.draftKey === draftKey && shown.request === replacementRequest) return;
+    shownReplacementRequestRef.current = { draftKey, request: replacementRequest };
+    textPublication.cancel();
+    publishTextReplacement("replace", textSource.getSnapshot());
+  }, [draftKey, publishTextReplacement, replacementRequest, textPublication, textSource]);
 
   const editText = useCallback(
     (nextText: string) => {
@@ -405,10 +413,18 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     [saveDraft],
   );
 
+  const metadata = useDraftStore((state) => state.metadataByDraftKey[draftKey] ?? NO_METADATA);
+  const setMetadata = useCallback(
+    (patch: Record<string, JsonValue>) =>
+      useDraftStore.getState().patchDraftMetadata({ draftKey, patch }),
+    [draftKey],
+  );
+
   const clear = useCallback(
     (lifecycle: "sent" | "abandoned") => {
       textPublication.cancel();
       useDraftStore.getState().clearDraftInput({ draftKey, lifecycle });
+      if (lifecycle === "sent") useDraftStore.getState().clearDraftMetadata({ draftKey });
     },
     [draftKey, textPublication],
   );
@@ -567,20 +583,23 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
   ]);
 
   const {
-    features: draftFeatures,
-    featureValues: draftFeatureValues,
-    setFeatureValue: setDraftFeatureValue,
-    applyProfileFeatureValues,
-  } = useDraftAgentFeatures({
+    optionControls: draftOptionControls,
+    options: draftOptions,
+    shownOptions: draftShownOptions,
+    setOption: setDraftOption,
+    retainLegacyUltracode,
+    applyProfile: applyProfileOptions,
+  } = useDraftProviderOptions({
     serverId: formState.selectedServerId,
     provider: formState.selectedProvider,
+    getProvider: formState.getSelectedProvider,
     cwd: workingDir,
     modeId: formState.selectedMode,
     modelId: effectiveModelId,
     thinkingOptionId: effectiveThinkingOptionId,
-    initialFeatureValues: composerOptions?.initialFeatureValues,
+    initialOptions: composerOptions?.initialProviderOptions,
   });
-  const assignmentEffectFeature = useMemo<AgentFeature | null>(
+  const assignmentEffectFeature = useMemo<Extract<AgentFeature, { type: "select" }> | null>(
     () =>
       selectedRole
         ? {
@@ -640,17 +659,21 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
         externalEffectsGrant.setFromFeatureValue(value);
         return;
       }
-      setDraftFeatureValue(featureId, value);
     },
-    [beadsIssueGrant, externalEffectsGrant, selectedRole, setDraftFeatureValue],
+    [beadsIssueGrant, externalEffectsGrant, selectedRole],
   );
 
   const applyDraftAgentProfile = useCallback(
     (profile: Parameters<typeof formState.applyProfileFromUser>[0]) => {
       formState.applyProfileFromUser(profile);
-      applyProfileFeatureValues(profile.provider as AgentProvider, profile.featureValues);
+      applyProfileOptions({ provider: profile.provider, options: profile.options });
     },
-    [applyProfileFeatureValues, formState],
+    [applyProfileOptions, formState],
+  );
+  const setDraftThinking = useCallback(
+    (thinkingOptionId: string) =>
+      formState.setThinkingOptionFromUser(thinkingOptionId, retainLegacyUltracode()),
+    [formState, retainLegacyUltracode],
   );
 
   const commandDraft = useMemo(
@@ -660,15 +683,9 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
         cwd: workingDir,
         effectiveModelId,
         effectiveThinkingOptionId,
-        featureValues: draftFeatureValues,
+        providerOptions: draftOptions,
       }),
-    [
-      effectiveModelId,
-      effectiveThinkingOptionId,
-      draftFeatureValues,
-      providerSelection,
-      workingDir,
-    ],
+    [effectiveModelId, effectiveThinkingOptionId, draftOptions, providerSelection, workingDir],
   );
 
   // Hoisted above the composerState memo so the same lock state can both gate
@@ -741,40 +758,48 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
       requiredNoWriteModeIdForSelection,
       t,
     );
-    const effectiveFormState = pinnedSelection
-      ? {
-          ...roleAwareFormState,
-          modeOptions: pinnedSelection.modeOptions,
-          selectedMode: pinnedSelection.selectedMode,
-          setModeFromUser: guardedSetModeFromUser,
-        }
-      : { ...roleAwareFormState, setModeFromUser: guardedSetModeFromUser };
-
+    // COMPAT(claudeUltracodePreference): added in v0.17.0, remove after 2027-05-18.
+    const draftForm = {
+      ...roleAwareFormState,
+      modeOptions: pinnedSelection?.modeOptions ?? roleAwareFormState.modeOptions,
+      selectedMode: pinnedSelection?.selectedMode ?? roleAwareFormState.selectedMode,
+      setModeFromUser: guardedSetModeFromUser,
+      selectedThinkingOptionId:
+        findThinkingOptionReplacement(
+          formState.availableThinkingOptions,
+          formState.selectedThinkingOptionId,
+        ) ?? formState.selectedThinkingOptionId,
+      setThinkingOptionFromUser: setDraftThinking,
+    };
+    const foundationFeatures = roleSelectionAvailable
+      ? [assignmentEffectFeature, beadsIssueGrant.feature].filter((feature) => feature !== null)
+      : [];
     return {
-      ...effectiveFormState,
+      ...draftForm,
       workingDir,
       effectiveModeId,
       effectiveModelId,
       effectiveThinkingOptionId,
-      featureValues: draftFeatureValues,
+      providerOptions: draftOptions,
+      metadata,
       agentControls: {
         ...buildDraftAgentControls({
-          formState: effectiveFormState,
+          formState: draftForm,
+          effectiveModelId,
+          optionControls: draftOptionControls,
+          options: draftShownOptions,
+          onSetOption: setDraftOption,
+          onApplyAgentProfile: applyDraftAgentProfile,
+          context: composerOptions.context ?? "draft",
+          metadata,
+          onSetMetadata: setMetadata,
           roleOptions: roleSelectionAvailable ? roleOptions : [],
           selectedRole: roleSelectionAvailable ? selectedRole : null,
           onSelectRole: setRoleAndNormalizeEffect,
           modeLockReason: pinnedSelection?.lockReason,
-          features:
-            roleSelectionAvailable && (assignmentEffectFeature || beadsIssueGrant.feature)
-              ? [
-                  ...(draftFeatures ?? []),
-                  ...(assignmentEffectFeature ? [assignmentEffectFeature] : []),
-                  ...(beadsIssueGrant.feature ? [beadsIssueGrant.feature] : []),
-                ]
-              : draftFeatures,
-          onSetFeature: setAgentControlFeature,
-          onApplyAgentProfile: applyDraftAgentProfile,
         }),
+        features: foundationFeatures.length > 0 ? foundationFeatures : undefined,
+        onSetFeature: setAgentControlFeature,
         draftTextFeatures:
           roleSelectionAvailable && externalEffectsGrant.feature
             ? [externalEffectsGrant.feature]
@@ -793,11 +818,14 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     effectiveModeId,
     effectiveModelId,
     effectiveThinkingOptionId,
-    draftFeatures,
+    draftOptionControls,
+    draftOptions,
+    draftShownOptions,
+    setDraftOption,
+    setDraftThinking,
     assignmentEffectFeature,
     beadsIssueGrant,
     externalEffectsGrant,
-    draftFeatureValues,
     applyDraftAgentProfile,
     formState,
     guardedSetModeFromUser,
@@ -809,6 +837,8 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     setAgentControlFeature,
     setRoleAndNormalizeEffect,
     t,
+    metadata,
+    setMetadata,
     workingDir,
   ]);
 

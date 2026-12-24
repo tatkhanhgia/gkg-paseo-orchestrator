@@ -10,6 +10,7 @@ import { AgentManager } from "../agent-manager.js";
 import { AgentStorage } from "../agent-storage.js";
 import type { CreatePaseoWorktreeWorkflowResult } from "../../worktree-session.js";
 import { createAgentCommand } from "./create.js";
+import { ForegroundPromptStart } from "../agent-run-state.js";
 import type { ManagedAgent } from "../agent-manager.js";
 import type { AssignmentEnvelope } from "@getpaseo/protocol/assignment-contract";
 
@@ -114,7 +115,7 @@ test("role preflight fails before MCP worktree or workspace creation", async () 
       roleId: "lead",
       title: "Preflight failure",
       labels: {},
-      background: true,
+      runInBackground: true,
       notifyOnFinish: false,
       worktree: { worktreeName: "should-not-exist", baseBranch: "main" },
     }),
@@ -150,7 +151,7 @@ test("MCP create adopts and rolls back a workspace provisioned by its tool wrapp
       workspaceId: "workspace-precreated",
       createdDirectoryWorkspaceId: "workspace-precreated",
       labels: {},
-      background: true,
+      runInBackground: true,
       notifyOnFinish: false,
     }),
   ).rejects.toThrow("workspace_protocol_admission_required: invalid");
@@ -183,7 +184,7 @@ test("MCP create rolls back a freshly minted directory workspace when later admi
       title: "Rollback failed create",
       cwd: "/tmp/paseo-rollback",
       labels: {},
-      background: true,
+      runInBackground: true,
       notifyOnFinish: false,
     }),
   ).rejects.toThrow("provider admission failed");
@@ -223,7 +224,7 @@ test("MCP create rolls back a fresh worktree when target protocol admission fail
         title: "Rollback invalid target",
         cwd: repoRoot,
         labels: {},
-        background: true,
+        runInBackground: true,
         notifyOnFinish: false,
         worktree: { worktreeName: "rollback-target", baseBranch: "main" },
       }),
@@ -258,6 +259,7 @@ test("session create forwards clientMessageId to the initial prompt run options"
       startAuthorizedAgentStream: vi.fn(async (...args: Parameters<typeof streamAgent>) =>
         streamAgent(...args),
       ),
+      reloadStalePluginSession: async () => {},
       waitForAgentRunStart: vi.fn(async () => undefined),
     } as unknown as Parameters<typeof createAgentCommand>[0]["agentManager"],
     agentStorage: {} as Parameters<typeof createAgentCommand>[0]["agentStorage"],
@@ -276,9 +278,12 @@ test("session create forwards clientMessageId to the initial prompt run options"
     firstAgentContext: { attachments: [] },
   });
 
-  expect(streamAgent).toHaveBeenCalledWith("agent-1", "hello from create", {
-    clientMessageId: "msg-create-1",
-  });
+  expect(streamAgent).toHaveBeenCalledWith(
+    "agent-1",
+    "hello from create",
+    { clientMessageId: "msg-create-1" },
+    expect.any(ForegroundPromptStart),
+  );
 });
 
 test("session create validates the requested mode against the provider's modes", async () => {
@@ -366,7 +371,7 @@ test("session create applies the resolved mode from the provider create config",
   const stub = createProviderSnapshotManagerStub();
   stub.resolveCreateConfig.mockResolvedValue({
     modeId: "build",
-    featureValues: { auto_accept: true },
+    providerOptions: { auto_accept: true },
   });
   const dependencies: Parameters<typeof createAgentCommand>[0] = {
     agentManager: {
@@ -391,7 +396,7 @@ test("session create applies the resolved mode from the provider create config",
   expect(createAgent).toHaveBeenCalledWith(
     expect.objectContaining({
       modeId: "build",
-      featureValues: { auto_accept: true },
+      providerOptions: { auto_accept: true },
     }),
     undefined,
     expect.anything(),
@@ -645,7 +650,7 @@ test("mcp child creation keeps the parent workspace while pinning the requested 
         kind: "mcp",
         provider: "codex/gpt-5.4",
         title: "child cwd",
-        background: true,
+        runInBackground: true,
         notifyOnFinish: false,
         callerAgentId: parent.id,
         cwd: "child",
@@ -825,7 +830,7 @@ test("mcp create registers a durable finish-notification watch before the initia
         title: "watched child",
         cwd: workdir,
         initialPrompt: "do the thing",
-        background: true,
+        runInBackground: true,
         notifyOnFinish: true,
         callerAgentId: parent.id,
       },
@@ -871,7 +876,7 @@ test("mcp create cancels the finish-notification watch when the initial prompt n
         provider: "codex/gpt-5.4",
         title: "unwatched child",
         cwd: workdir,
-        background: true,
+        runInBackground: true,
         notifyOnFinish: true,
         callerAgentId: parent.id,
       },

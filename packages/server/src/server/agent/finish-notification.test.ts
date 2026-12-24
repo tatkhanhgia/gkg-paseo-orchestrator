@@ -5,6 +5,7 @@ import { AgentManager } from "./agent-manager.js";
 import type { AgentManagerEvent } from "./agent-manager.js";
 import { AgentStorage } from "./agent-storage.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
+import type { ForegroundPromptStart, PendingForegroundRun } from "./agent-run-state.js";
 import {
   attachFinishNotificationWatch,
   cancelFinishNotificationWatch,
@@ -123,9 +124,6 @@ function createFinishHarness() {
     "hasInFlightRun",
     (id: string) => agents.get(id)?.lifecycle === "running",
   );
-  Reflect.set(agentManager, "waitForAgentRunStart", async () => {
-    if (runStartFailure) throw runStartFailure;
-  });
   Reflect.set(agentManager, "notifyAgentState", (id: string) => {
     notifyAgentStateCount += 1;
     const agent = agents.get(id);
@@ -143,7 +141,12 @@ function createFinishHarness() {
   Reflect.set(
     agentManager,
     "startAuthorizedAgentStream",
-    async (agentId: string, prompt: string) => {
+    async (
+      agentId: string,
+      prompt: string,
+      _options: unknown,
+      promptStart: ForegroundPromptStart,
+    ) => {
       const remaining = sendFailures.get(agentId) ?? 0;
       if (remaining > 0) {
         sendFailures.set(agentId, remaining - 1);
@@ -155,6 +158,15 @@ function createFinishHarness() {
       if (!runStartFailure) {
         sentPrompts.push({ agentId, prompt, via: "start" });
       }
+      // Report the start outcome the way AgentManager does: through the run it creates.
+      promptStart.bind({
+        turnStartedPromise: Promise.resolve(),
+        settledPromise: Promise.resolve(),
+        settled: false,
+        start: runStartFailure
+          ? { status: "failed", error: runStartFailure.message, stale: false }
+          : { status: "started" },
+      } as unknown as PendingForegroundRun);
       return (async function* () {})();
     },
   );
@@ -180,7 +192,7 @@ function createFinishHarness() {
   Reflect.set(agentStorage, "upsert", async (record: StoredAgentRecord) => {
     records.set(record.id, record);
   });
-  Reflect.set(agentStorage, "list", async () => Array.from(records.values()));
+  Reflect.set(agentStorage, "listAll", async () => Array.from(records.values()));
 
   return {
     agents,

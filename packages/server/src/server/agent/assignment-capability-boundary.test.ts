@@ -46,7 +46,7 @@ test("no-write Cursor assignment disables ACP auto-accept and pins plan mode", (
     provider: "cursor",
     cwd: "/workspace/repo",
     modeId: "agent",
-    featureValues: { auto_accept: true, fast: true },
+    providerOptions: { auto_accept: true, fast: true },
   };
 
   expect(
@@ -54,7 +54,7 @@ test("no-write Cursor assignment disables ACP auto-accept and pins plan mode", (
       config,
       roleBinding({ injectionMethod: "cursor-project-rule-capsule" }),
     ),
-  ).toMatchObject({ modeId: "plan", featureValues: { auto_accept: false, fast: true } });
+  ).toMatchObject({ modeId: "plan", providerOptions: { auto_accept: false, fast: true } });
 });
 
 test("no-write Claude assignment pins guarded default mode for the strict tool boundary", () => {

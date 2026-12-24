@@ -32,6 +32,7 @@ import type { MessagePayload } from "@/composer/types";
 import type { ComposerAttachment } from "@/attachments/types";
 import { useAggregatedAgents, type AggregatedAgent } from "@/hooks/use-aggregated-agents";
 import { useWorkspace } from "@/stores/session-store-hooks";
+import { useAppSettings } from "@/hooks/use-settings";
 import type { Theme } from "@/styles/theme";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -414,7 +415,7 @@ function RoomDetail({
     () => (
       <Button
         variant="outline"
-        size="xs"
+        size="sm"
         leftIcon={Trash2}
         onPress={handleDelete}
         loading={deleteMutation.isPending}
@@ -593,7 +594,7 @@ function RoomMessageRow({
               <Text style={styles.messageTime}>{formatMessageTime(message.createdAt)}</Text>
               <Button
                 variant="ghost"
-                size="xs"
+                size="sm"
                 leftIcon={Reply}
                 onPress={handleReply}
                 style={styles.replyButton}
@@ -616,7 +617,7 @@ function RoomMessageRow({
           </Text>
           <Button
             variant="ghost"
-            size="xs"
+            size="sm"
             leftIcon={Reply}
             onPress={handleReply}
             style={styles.replyButton}
@@ -644,6 +645,7 @@ function RoomComposer({
 }) {
   const queryClient = useQueryClient();
   const inputRef = useRef<MessageInputRef>(null);
+  const { settings: appSettings } = useAppSettings();
   const restoreInputFocusRef = useRef(false);
   const roomsQuery = useRoomsQuery(serverId);
   const { agents } = useAggregatedAgents();
@@ -752,7 +754,7 @@ function RoomComposer({
           </Text>
           <Button
             variant="ghost"
-            size="xs"
+            size="sm"
             leftIcon={X}
             onPress={handleCancelReply}
             accessibilityLabel="Cancel reply"
@@ -786,6 +788,7 @@ function RoomComposer({
           client={roomsQuery.client}
           cwd=""
           defaultSendBehavior="interrupt"
+          sendShortcut={appSettings.sendShortcut}
           isAgentRunning={false}
           inputMode="room"
           textReplacement={textReplacement}

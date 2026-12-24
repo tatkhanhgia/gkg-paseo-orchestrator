@@ -17,6 +17,7 @@
     "**/*.gen.tsx",
     "components/beads-central-src/**",
     "foundation/dist/**",
-    "skills/council/**"
+    "skills/council/**",
+    "packages/react-native-enriched-markdown/**"
   ]
 }

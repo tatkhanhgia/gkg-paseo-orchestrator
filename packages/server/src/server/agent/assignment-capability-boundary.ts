@@ -58,8 +58,8 @@ export function enforceRoleAssignmentCapability(
     modeId,
     ...(disablesAutoAccept
       ? {
-          featureValues: {
-            ...config.featureValues,
+          providerOptions: {
+            ...config.providerOptions,
             auto_accept: false,
           },
         }

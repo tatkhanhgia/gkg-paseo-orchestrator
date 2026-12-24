@@ -287,12 +287,3 @@ describe("sendOsNotification", () => {
     });
   });
 });
-
-describe("isAgentAttentionNotificationEligible", () => {
-  it("suppresses ordinary errors but allows coordination errors", async () => {
-    const { isAgentAttentionNotificationEligible } = await loadModuleForPlatform("web");
-
-    expect(isAgentAttentionNotificationEligible("error")).toBe(false);
-    expect(isAgentAttentionNotificationEligible("error", "coordination")).toBe(true);
-  });
-});

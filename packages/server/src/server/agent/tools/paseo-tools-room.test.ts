@@ -47,6 +47,10 @@ class RoomAgentManagerFake {
     private readonly child?: ManagedAgent,
   ) {}
 
+  public getPluginTools(): [] {
+    return [];
+  }
+
   public getRoleBindingForToolCatalog(agentId: string) {
     return agentId === "agent-caller" && this.roleId ? { roleId: this.roleId } : undefined;
   }
@@ -97,6 +101,10 @@ class RoomAgentStorageFake {
   }
 
   public async list(): Promise<StoredAgentRecord[]> {
+    return [];
+  }
+
+  public async listAll(): Promise<StoredAgentRecord[]> {
     return [];
   }
 }
@@ -323,6 +331,7 @@ describe("Paseo room tools", () => {
           labels: {},
         }) as unknown as ManagedAgent,
       listAgents: () => [],
+      getPluginTools: () => [],
       updateAgentMetadata: async () => {},
     };
     const lead = createCatalog({

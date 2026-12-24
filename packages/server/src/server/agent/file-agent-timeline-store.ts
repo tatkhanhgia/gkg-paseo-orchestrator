@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { AgentTimelineItemPayloadSchema } from "@getpaseo/protocol/messages";
+import { AgentMetricSchema, AgentTimelineItemPayloadSchema } from "@getpaseo/protocol/messages";
 import { z } from "zod";
 
 import { writeJsonFileAtomic } from "../atomic-file.js";
@@ -39,6 +39,7 @@ const TimelineRowSchema: z.ZodType<AgentTimelineRow, unknown> = z.object({
   item: AgentTimelineItemPayloadSchema,
   turnId: z.string().optional(),
   providerMessageId: z.string().optional(),
+  turnMetrics: z.array(AgentMetricSchema).optional(),
 });
 
 const LegacyAtomicTimelineDocumentSchema = z.object({

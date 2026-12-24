@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { access, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 
@@ -8,7 +7,7 @@ import type { AgentSessionConfig, McpServerConfig } from "./agent-sdk-types.js";
 import { findExecutable } from "../../executable-resolution/executable-resolution.js";
 import { execCommand } from "../../utils/spawn.js";
 
-const PASEO_MCP_SERVER_NAME = "paseo";
+export const PASEO_MCP_SERVER_NAME = "paseo";
 const TRUSTED_SEMBLE_MCP_SERVER_NAME = "semble";
 const TRUSTED_SEMBLE_TOOLS = ["search", "find_related"] as const;
 const TRUSTED_SEMBLE_PACKAGE = "semble[mcp]==0.5.4";
@@ -37,7 +36,11 @@ export async function resolveTrustedSembleRuntime(input: {
   const proxyPath =
     input.proxyPath ??
     fileURLToPath(new URL("../../../scripts/trusted-semble-proxy.mjs", import.meta.url));
-  if (!existsSync(proxyPath)) return null;
+  const proxyExists = await access(proxyPath).then(
+    () => true,
+    () => false,
+  );
+  if (!proxyExists) return null;
   const uvxPath = await (input.resolveExecutable ?? findExecutable)("uvx");
   if (!uvxPath) return null;
   const runtime = {

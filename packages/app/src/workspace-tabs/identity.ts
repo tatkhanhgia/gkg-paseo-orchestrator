@@ -99,6 +99,9 @@ export function normalizeWorkspaceDraftTabSetup(
         ),
       )
     : undefined;
+  const systemPrompt = trimOptionalString(
+    typeof record.systemPrompt === "string" ? record.systemPrompt : null,
+  );
   return {
     provider,
     cwd,
@@ -107,7 +110,8 @@ export function normalizeWorkspaceDraftTabSetup(
     thinkingOptionId: trimOptionalString(
       typeof record.thinkingOptionId === "string" ? record.thinkingOptionId : null,
     ),
-    featureValues: isPlainRecord(record.featureValues) ? { ...record.featureValues } : {},
+    providerOptions: isPlainRecord(record.providerOptions) ? { ...record.providerOptions } : {},
+    ...(systemPrompt ? { systemPrompt } : {}),
     ...(roleId !== undefined ? { roleId } : {}),
     ...(assignmentEffect.success ? { assignmentEffect: assignmentEffect.data } : {}),
     ...(beadsIssueIds !== undefined ? { beadsIssueIds } : {}),
@@ -207,7 +211,8 @@ function workspaceDraftTabSetupsEqual(
     left.roleId === right.roleId &&
     left.assignmentEffect === right.assignmentEffect &&
     arraysShallowEqual(left.beadsIssueIds, right.beadsIssueIds) &&
-    recordsShallowEqual(left.featureValues, right.featureValues)
+    (left.systemPrompt ?? null) === (right.systemPrompt ?? null) &&
+    recordsShallowEqual(left.providerOptions, right.providerOptions)
   );
 }
 

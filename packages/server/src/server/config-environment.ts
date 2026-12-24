@@ -1,3 +1,5 @@
+import { stripAppImageRuntimeEnv } from "./paseo-env.js";
+
 // Daemon configuration inputs. General provider credentials and executable/runtime
 // controls remain available to managed launches and their agent processes.
 export const DAEMON_SETTING_ENV_KEYS = [
@@ -65,6 +67,9 @@ const CONFIG_CONTEXT_ENV_KEYS = [
   "OPENAI_BASE_URL",
   "OPENAI_STT_API_KEY",
   "OPENAI_TTS_API_KEY",
+  // Release smoke points Beads Central at an isolated endpoint.
+  "PASEO_RELEASE_SMOKE",
+  "PASEO_BEADS_CENTRAL_SMOKE_ENDPOINT",
 ] as const;
 
 export function configurationEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -78,6 +83,7 @@ export function daemonLaunchEnvironment(input: {
   home: string;
   mode: "managed" | "deployment";
   desktopManaged?: boolean;
+  platform?: NodeJS.Platform;
 }): NodeJS.ProcessEnv {
   const env = { ...input.env };
   if (input.mode === "managed") {
@@ -85,6 +91,7 @@ export function daemonLaunchEnvironment(input: {
   }
   delete env.PASEO_HOST;
   delete env.PASEO_DESKTOP_MANAGED;
+  stripAppImageRuntimeEnv(env, { platform: input.platform });
   env.PASEO_HOME = input.home;
   if (input.desktopManaged) env.PASEO_DESKTOP_MANAGED = "1";
   return env;
