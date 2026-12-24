@@ -896,6 +896,44 @@ describe.each(TIMELINE_CONTRACT_BACKENDS)(
       });
     });
 
+    it("reads every compaction and the newest todo list, following updates and rewinds", async () => {
+      const { timeline } = await conversation();
+      const compaction = (status: "loading" | "completed", turnId: string) =>
+        ({ item: { type: "compaction", status }, turnId }) as const;
+      const todo = (text: string, turnId: string) => ({
+        item: { type: "todo" as const, items: [{ text, completed: false }] },
+        turnId,
+      });
+      const continuity = async () =>
+        (await timeline.readContinuityRows(scope))
+          .map(({ item }) => {
+            if (item.type === "compaction") return `compaction ${item.status}`;
+            return item.type === "todo" ? item.items[0]?.text : item.type;
+          })
+          .sort();
+
+      await timeline.append(scope, [compaction("loading", "t2"), todo("first", "t2")]);
+      await timeline.append(scope, [compaction("completed", "t2")]);
+      // The loading marker stays a row of its own; only completed ones are counted downstream.
+      const beforeSecondTurn = ["compaction completed", "compaction loading", "first"];
+      expect(await continuity()).toEqual(beforeSecondTurn);
+
+      await timeline.append(scope, [
+        prompt("c", "t3"),
+        compaction("completed", "t3"),
+        todo("second", "t3"),
+      ]);
+      expect(await continuity()).toEqual([
+        "compaction completed",
+        "compaction completed",
+        "compaction loading",
+        "second",
+      ]);
+
+      await rewind(timeline, "c");
+      expect(await continuity()).toEqual(beforeSecondTurn);
+    });
+
     it("advances a caught-up cursor through the retirement to the next turn", async () => {
       const { timeline } = await conversation();
       await rewind(timeline, "b");

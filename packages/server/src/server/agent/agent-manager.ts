@@ -2637,6 +2637,16 @@ export class AgentManager {
     return rows.map((row) => row.item);
   }
 
+  /**
+   * The items continuity awareness reads: the compactions and the newest todo list. Payloads are
+   * built on every state change, so this does not read the rest of the history.
+   */
+  async getContinuityTimeline(id: string): Promise<AgentTimelineItem[]> {
+    await this.requireHistory(id);
+    const rows = await this.timeline.readContinuityRows({ agentId: id });
+    return rows.map((row) => row.item);
+  }
+
   async getTimelineRows(id: string): Promise<AgentTimelineRow[]> {
     await this.requireHistory(id);
     return await this.timeline.readRows({ agentId: id });

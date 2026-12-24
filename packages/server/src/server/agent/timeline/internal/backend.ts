@@ -212,6 +212,8 @@ export interface AgentTimelineBackend {
     options: AgentTimelineFetchOptions,
   ): MaybePromise<AgentTimelineFetchResult>;
   readRows(scope: TimelineScope): MaybePromise<ProjectedTimelineRow[]>;
+  /** Every active compaction row and the newest active todo row, read without the rest. */
+  continuityRows(scope: TimelineScope): MaybePromise<ProjectedTimelineRow[]>;
   lastItem(scope: TimelineScope): MaybePromise<AgentTimelineItem | null>;
   /** The trailing run of assistant messages joined, skipping later non-assistant rows. */
   lastAssistantMessage(scope: TimelineScope, turnId?: string): MaybePromise<string | null>;

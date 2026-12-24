@@ -2838,7 +2838,7 @@ export class Session {
     const payload = toAgentPayload(agent);
     payload.continuityAwareness = buildContinuityAwareness(
       agent,
-      await this.agentManager.getTimeline(agent.id),
+      await this.agentManager.getContinuityTimeline(agent.id),
     );
     return this.enrichAgentPayload(payload);
   }

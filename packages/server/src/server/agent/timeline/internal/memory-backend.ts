@@ -268,6 +268,12 @@ export class MemoryTimelineBackend implements AgentTimelineBackend {
     return this.requireState(scope).projection.getRows().map(cloneRow);
   }
 
+  continuityRows(scope: TimelineScope): ProjectedTimelineRow[] {
+    const rows = this.requireState(scope).projection.getRows();
+    const newestTodo = rows.findLast((row) => row.item.type === "todo");
+    return rows.filter((row) => row.item.type === "compaction" || row === newestTodo).map(cloneRow);
+  }
+
   lastItem(scope: TimelineScope): AgentTimelineItem | null {
     const state = this.requireState(scope);
     return state.projection.getLastItem(state.nextSeq - 1);

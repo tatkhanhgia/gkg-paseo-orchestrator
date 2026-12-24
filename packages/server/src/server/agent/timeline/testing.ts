@@ -195,6 +195,9 @@ export class DeferredTimelineBackend implements AgentTimelineBackend {
     this.readRowsCalls += 1;
     return this.defer(() => this.inner.readRows(scope));
   }
+  continuityRows(scope: TimelineScope): Promise<ProjectedTimelineRow[]> {
+    return this.defer(() => this.inner.continuityRows(scope));
+  }
   lastItem(scope: TimelineScope): Promise<AgentTimelineItem | null> {
     return this.defer(() => this.inner.lastItem(scope));
   }

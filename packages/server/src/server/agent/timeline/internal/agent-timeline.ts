@@ -434,6 +434,11 @@ export class AgentTimeline {
     return this.run(scope, () => this.backendFor(scope).readRows(scope));
   }
 
+  /** The rows continuity awareness is derived from; see `AgentTimelineBackend.continuityRows`. */
+  readContinuityRows(scope: TimelineScope): Promise<ProjectedTimelineRow[]> {
+    return this.run(scope, () => this.backendFor(scope).continuityRows(scope));
+  }
+
   /** The active user prompt rows and the head they belong to, without replies or tool output. */
   readPrompts(scope: TimelineScope): Promise<TimelinePrompts> {
     return this.run(scope, async () => ({

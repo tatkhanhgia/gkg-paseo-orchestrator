@@ -7273,7 +7273,7 @@ async function projectLiveAgentSnapshot(
     deps.agentStorage,
     agent,
     deps.logger,
-    await deps.agentManager.getTimeline(agent.id),
+    await deps.agentManager.getContinuityTimeline(agent.id),
   );
   const backgroundWork = deps.agentManager.getAgentBackgroundWorkSummary(agent.id);
   return {

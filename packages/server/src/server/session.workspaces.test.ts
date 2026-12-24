@@ -152,6 +152,7 @@ interface SessionTestAccess {
     hasStoredHistory(agentId: string): Promise<boolean>;
     reconcileProviderHistory(agentId: string): Promise<unknown>;
     getTimeline(agentId: string): readonly unknown[];
+    getContinuityTimeline(agentId: string): readonly unknown[];
     setTitle(agentId: string, title: string): Promise<unknown>;
   };
   workspaceRegistry: {
@@ -610,6 +611,7 @@ function createSessionForWorkspaceTests(
     listProviderSubagentActivity: () => [],
     getAgent: () => null,
     getTimeline: () => [],
+    getContinuityTimeline: () => [],
     getLastAssistantMessage: async () => null,
     archiveAgent: async () => ({ archivedAt: new Date().toISOString() }),
     archiveSnapshot: async () => ({}),

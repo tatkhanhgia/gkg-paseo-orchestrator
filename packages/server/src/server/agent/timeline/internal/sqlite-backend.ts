@@ -485,6 +485,20 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
     return this.database.read((sql) => readActiveRows(sql, requireScope(sql, scope).id, {}));
   }
 
+  continuityRows(scope: TimelineScope): ProjectedTimelineRow[] {
+    return this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      // Both queries are served by timeline_rows_type, so other history is never visited.
+      const select = `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} `;
+      const compactions = sql.all<RowRecord>(`${select}AND item_type = 'compaction'`, id);
+      const newestTodo = sql.all<RowRecord>(
+        `${select}AND item_type = 'todo' ORDER BY seq_start DESC LIMIT 1`,
+        id,
+      );
+      return [...compactions, ...newestTodo].map(parseRow);
+    });
+  }
+
   lastItem(scope: TimelineScope): AgentTimelineItem | null {
     return this.database.read((sql) => {
       const record = requireScope(sql, scope);
