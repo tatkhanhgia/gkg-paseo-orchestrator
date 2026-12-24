@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react-native";
+import Plus from "lucide-react-native/icons/plus";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
@@ -10,7 +10,7 @@ import { SkeletonPulse, useSkeletonPulse } from "@/components/ui/skeleton";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { settingsStyles } from "@/styles/settings";
+import { createCardRowGeometry } from "@/components/ui/control-geometry";
 import { AddProviderSheet } from "./add-provider-sheet";
 import {
   buildSupportedProviderDefinitions,
@@ -179,25 +179,24 @@ function ProviderRowsSkeleton() {
   const { t } = useTranslation();
   const pulse = useSkeletonPulse();
   return (
-    <View
-      style={settingsStyles.card}
-      accessibilityLabel={t("settings.providers.loading")}
-      testID="providers-skeleton"
-    >
-      {SKELETON_ROW_KEYS.map((key, index) => (
-        <View key={key} style={[settingsStyles.row, index > 0 && settingsStyles.rowBorder]}>
-          <View style={styles.skeletonContent}>
-            <SkeletonPulse pulse={pulse} style={styles.skeletonIcon} />
-            <SkeletonPulse pulse={pulse} style={styles.skeletonTitle} />
+    <View accessibilityLabel={t("settings.providers.loading")}>
+      <SettingsCard testID="providers-skeleton">
+        {SKELETON_ROW_KEYS.map((key) => (
+          <View key={key} style={styles.skeletonRow}>
+            <View style={styles.skeletonContent}>
+              <SkeletonPulse pulse={pulse} style={styles.skeletonIcon} />
+              <SkeletonPulse pulse={pulse} style={styles.skeletonTitle} />
+            </View>
+            <SkeletonPulse pulse={pulse} style={styles.skeletonSwitch} />
           </View>
-          <SkeletonPulse pulse={pulse} style={styles.skeletonSwitch} />
-        </View>
-      ))}
+        ))}
+      </SettingsCard>
     </View>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
+  skeletonRow: createCardRowGeometry(theme),
   skeletonContent: {
     flex: 1,
     flexDirection: "row",

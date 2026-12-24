@@ -55,6 +55,7 @@ export interface ProviderCatalogSessionHost {
   supportsProviderSnapshotReferences(): boolean;
   publishSnapshot(project: () => SessionOutboundMessage | null): void;
   listProviderAvailability(): Promise<ProviderAvailability[]>;
+  invalidateProviderAvailability?: (provider?: AgentProvider) => void;
   listDraftControls(
     config: AgentSessionConfig,
   ): Promise<{ controls: AgentOptionControl[]; options: ProviderOptions }>;
@@ -477,6 +478,13 @@ export class ProviderCatalogSession {
   async handleRefreshProvidersSnapshotRequest(
     msg: Extract<SessionInboundMessage, { type: "refresh_providers_snapshot_request" }>,
   ): Promise<void> {
+    if (msg.providers && msg.providers.length > 0) {
+      for (const provider of msg.providers) {
+        this.host.invalidateProviderAvailability?.(provider);
+      }
+    } else {
+      this.host.invalidateProviderAvailability?.();
+    }
     if (msg.cwd) {
       await this.providerSnapshotManager.refreshSnapshotForCwd({
         cwd: expandTilde(msg.cwd),
@@ -532,6 +540,9 @@ export class ProviderCatalogSession {
   ): Promise<void> {
     const response = { provider: msg.provider, requestId: msg.requestId };
     try {
+      if (msg.refresh) {
+        this.host.invalidateProviderAvailability?.(msg.provider);
+      }
       const installation = await this.providerSnapshotManager.installations.inspect(msg.provider, {
         refresh: msg.refresh,
       });
@@ -556,6 +567,7 @@ export class ProviderCatalogSession {
   ): Promise<void> {
     const response = { provider: msg.provider, requestId: msg.requestId };
     try {
+      this.host.invalidateProviderAvailability?.(msg.provider);
       const update = this.providerSnapshotManager.installations.update(msg.provider);
       this.host.emit({
         type: "provider.installation.update.response",

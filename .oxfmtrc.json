@@ -18,6 +18,7 @@
     "components/beads-central-src/**",
     "foundation/dist/**",
     "skills/council/**",
+    "**/*.icon/**",
     "packages/react-native-enriched-markdown/**"
   ]
 }

@@ -1,6 +1,6 @@
 {
   "name": "@getpaseo/desktop",
-  "version": "0.18.0-paseo.1",
+  "version": "0.21.0-paseo.1",
   "private": true,
   "description": "Paseo desktop app (Electron wrapper)",
   "homepage": "https://paseo.sh",
@@ -15,8 +15,9 @@
   },
   "main": "dist/main.js",
   "scripts": {
-    "build": "npm --prefix ../.. run build:server:clean && npm run build:main && npm run build:beads-central-sidecar && electron-builder --config electron-builder.yml",
+    "build": "npm --prefix ../.. run build:server:clean && npm run build:package --",
     "build:beads-central-sidecar": "node ../../scripts/build-beads-central-sidecar.mjs --output ../../artifacts/desktop-components/beads-central",
+    "build:package": "npm run build:main && npm run build:beads-central-sidecar && electron-builder --config electron-builder.yml",
     "build:main": "tsc -p tsconfig.json",
     "capture-harness": "npm run build:main && ./capture-harness/run.sh",
     "dev": "./scripts/dev.sh",
@@ -31,6 +32,7 @@
   },
   "dependencies": {
     "@getpaseo/cli": "*",
+    "@getpaseo/client": "*",
     "@getpaseo/server": "*",
     "builder-util-runtime": "9.7.0",
     "electron-log": "^5.4.3",

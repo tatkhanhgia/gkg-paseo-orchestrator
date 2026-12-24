@@ -115,6 +115,20 @@ vi.mock("@/components/adaptive-modal-sheet", () => ({
     ),
 }));
 
+vi.mock("@/components/settings", () => ({
+  SettingsCard: ({ children }: { children?: React.ReactNode }) =>
+    React.createElement("div", null, children),
+  SettingsRow: ({
+    label,
+    hint,
+    children,
+  }: {
+    label?: string;
+    hint?: string;
+    children?: React.ReactNode;
+  }) => React.createElement("div", null, label, hint, children),
+}));
+
 vi.mock("@/components/ui/alert", () => ({
   Alert: ({
     title,

@@ -4,7 +4,8 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ChatRoomDetail } from "@getpaseo/protocol/chat/types";
 import { Pressable, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { AdaptiveModalSheet, AdaptiveTextInput } from "@/components/adaptive-modal-sheet";
+import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
+import { FormTextInput } from "@/components/ui/form-field";
 import { Button } from "@/components/ui/button";
 import { useHostFeature } from "@/runtime/host-features";
 import { useWorkspace, useWorkspaceKeys } from "@/stores/session-store-hooks";
@@ -188,7 +189,7 @@ export function CreateRoomSheet({
     >
       <View style={styles.field}>
         <Text style={styles.label}>Name</Text>
-        <AdaptiveTextInput
+        <FormTextInput
           initialValue={draft.name}
           resetKey={`room-name-${inputRevision}`}
           onChangeText={handleNameChange}
@@ -197,7 +198,6 @@ export function CreateRoomSheet({
           autoCorrect={false}
           editable={!createMutation.isPending}
           testID="create-room-name"
-          style={styles.input}
         />
       </View>
       <View style={styles.field}>
@@ -226,7 +226,7 @@ export function CreateRoomSheet({
       </View>
       <View style={styles.field}>
         <Text style={styles.label}>Purpose</Text>
-        <AdaptiveTextInput
+        <FormTextInput
           initialValue={draft.purpose}
           resetKey={`room-purpose-${inputRevision}`}
           onChangeText={handlePurposeChange}
@@ -234,7 +234,6 @@ export function CreateRoomSheet({
           multiline
           editable={!createMutation.isPending}
           testID="create-room-purpose"
-          style={[styles.input, styles.purposeInput]}
         />
         <Text style={styles.helper}>
           Optional. Keep authority and acceptance rules in the assignment.
@@ -319,16 +318,6 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.medium,
   },
-  input: {
-    minHeight: 44,
-    color: theme.colors.foreground,
-    backgroundColor: theme.colors.surface2,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.lg,
-    paddingHorizontal: theme.spacing[4],
-    paddingVertical: theme.spacing[3],
-  },
   workspaceList: {
     gap: theme.spacing[1],
   },
@@ -356,10 +345,6 @@ const styles = StyleSheet.create((theme) => ({
   workspaceOptionName: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
-  },
-  purposeInput: {
-    minHeight: 88,
-    textAlignVertical: "top",
   },
   helper: {
     color: theme.colors.foregroundMuted,

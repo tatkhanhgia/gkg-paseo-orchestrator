@@ -1,4 +1,4 @@
-import { Network } from "lucide-react-native";
+import Network from "lucide-react-native/icons/network";
 import { useCallback, useMemo, useState } from "react";
 import { useShallow } from "zustand/shallow";
 import type { BeadsIssue } from "@getpaseo/protocol/beads/rpc-schemas";

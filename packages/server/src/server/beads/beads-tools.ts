@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { PaseoRoleId } from "@getpaseo/protocol/role-binding";
 
 import type { AgentStorage } from "../agent/agent-storage.js";
+import type { BuiltInToolName } from "../agent/tools/tool-metadata.js";
 import type {
   PaseoToolConfig,
   PaseoToolExecutionContext,
@@ -52,7 +53,7 @@ interface BeadsCaller {
 
 export interface RegisterBeadsToolsOptions {
   registerTool: (
-    name: string,
+    name: BuiltInToolName,
     config: PaseoToolConfig,
     handler: (
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Inputs are parsed by the catalog schema boundary.

@@ -128,6 +128,23 @@ function projectUsageScopeKey(agent: ManagedAgent): string | undefined {
   return usageSession ? `${usageSession.sessionKey}:${usageSession.model ?? ""}` : undefined;
 }
 
+function projectAgentStatusAndTurn(
+  agent: ManagedAgent,
+): Pick<AgentSnapshotPayload, "status" | "activeTurn" | "nextTurnPending"> {
+  const status = agent.lifecycle === "idle" && agent.pendingTurnClaim ? "running" : agent.lifecycle;
+  const activeTurn = agent.activeTurnId
+    ? {
+        turnId: agent.activeTurnId,
+        startedAt: agent.activeTurnStartedAt?.toISOString() ?? null,
+      }
+    : null;
+  return {
+    status,
+    activeTurn,
+    ...(agent.pendingTurnClaim ? { nextTurnPending: true } : {}),
+  };
+}
+
 export function toAgentPayload(
   agent: ManagedAgent,
   options?: ProjectionOptions,
@@ -151,13 +168,7 @@ export function toAgentPayload(
     createdAt: agent.createdAt.toISOString(),
     updatedAt: agent.updatedAt.toISOString(),
     lastUserMessageAt: agent.lastUserMessageAt ? agent.lastUserMessageAt.toISOString() : null,
-    status: agent.lifecycle,
-    activeTurn: agent.activeTurnId
-      ? {
-          turnId: agent.activeTurnId,
-          startedAt: agent.activeTurnStartedAt?.toISOString() ?? null,
-        }
-      : null,
+    ...projectAgentStatusAndTurn(agent),
     capabilities: cloneCapabilities(agent.capabilities),
     currentModeId: agent.currentModeId,
     availableModes: cloneAvailableModes(agent.availableModes),
@@ -389,11 +400,17 @@ function buildStoredOptionControls(
   };
 }
 
-function visibleStoredBackgroundWork(
+/** Internal and archived records report no live activity. */
+function visibleStoredActivity(
   record: StoredAgentRecord,
-  summary: AgentSnapshotPayload["backgroundWork"],
-): AgentSnapshotPayload["backgroundWork"] {
-  return record.internal || record.archivedAt ? undefined : summary;
+  activity: Pick<AgentSnapshotPayload, "backgroundWork" | "waitingOn">,
+): Pick<AgentSnapshotPayload, "backgroundWork" | "waitingOn"> {
+  if (record.internal || record.archivedAt) return {};
+  const { backgroundWork, waitingOn } = activity;
+  return {
+    ...(backgroundWork ? { backgroundWork } : {}),
+    ...(waitingOn === undefined ? {} : { waitingOn }),
+  };
 }
 
 // oxlint-disable-next-line complexity -- GKG role/assignment branches merged into upstream v0.13 flow
@@ -402,6 +419,7 @@ export function buildStoredAgentPayload(
   validProviders: Iterable<AgentProvider>,
   effectiveOptionsFor: EffectiveOptionsResolver,
   backgroundWork?: AgentSnapshotPayload["backgroundWork"],
+  waitingOn?: number,
 ): AgentSnapshotPayload {
   const defaultCapabilities = {
     supportsStreaming: false,
@@ -442,7 +460,7 @@ export function buildStoredAgentPayload(
     updatedAt: updatedAt.toISOString(),
     lastUserMessageAt: lastUserMessageAt ? lastUserMessageAt.toISOString() : null,
     status: record.lastStatus,
-    backgroundWork: visibleStoredBackgroundWork(record, backgroundWork),
+    ...visibleStoredActivity(record, { backgroundWork, waitingOn }),
     capabilities: defaultCapabilities,
     currentModeId: record.lastModeId ?? null,
     availableModes: [],
@@ -481,6 +499,7 @@ export function toAgentListItemPayload(agent: AgentSnapshotPayload): AgentListIt
     effectiveThinkingOptionId: agent.effectiveThinkingOptionId,
     status: agent.status,
     ...(agent.backgroundWork ? { backgroundWork: agent.backgroundWork } : {}),
+    ...(agent.waitingOn === undefined ? {} : { waitingOn: agent.waitingOn }),
     cwd: agent.cwd,
     createdAt: agent.createdAt,
     updatedAt: agent.updatedAt,
@@ -494,6 +513,17 @@ export function toAgentListItemPayload(agent: AgentSnapshotPayload): AgentListIt
   };
 }
 
+export interface AgentActivityComparable {
+  id: string;
+  status: AgentSnapshotPayload["status"];
+  requiresAttention?: boolean;
+  updatedAt: string;
+  lastUserMessageAt?: string | null;
+  attentionTimestamp?: string | null;
+  archivedAt?: string | null;
+  createdAt: string;
+}
+
 function parseTimestamp(value: string | null | undefined): number {
   if (!value) {
     return 0;
@@ -502,7 +532,7 @@ function parseTimestamp(value: string | null | undefined): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function resolveAgentListActivityTime(agent: AgentListItemPayload): number {
+export function resolveAgentListActivityTime(agent: AgentActivityComparable): number {
   return Math.max(
     parseTimestamp(agent.updatedAt),
     parseTimestamp(agent.lastUserMessageAt),
@@ -512,26 +542,36 @@ function resolveAgentListActivityTime(agent: AgentListItemPayload): number {
   );
 }
 
-function compareAgentListItems(a: AgentListItemPayload, b: AgentListItemPayload): number {
+export const AGENT_STATUS_SORT_ORDER: Record<string, number> = {
+  running: 0,
+  initializing: 1,
+  idle: 2,
+  error: 3,
+  closed: 4,
+};
+
+export function compareAgentListItems(
+  a: AgentActivityComparable,
+  b: AgentActivityComparable,
+): number {
   const attentionDelta =
     Number(b.requiresAttention ?? false) - Number(a.requiresAttention ?? false);
   if (attentionDelta !== 0) {
     return attentionDelta;
   }
 
-  const statusOrder = {
-    running: 0,
-    initializing: 1,
-    idle: 2,
-    error: 3,
-    closed: 4,
-  } as Record<string, number>;
-  const statusDelta = (statusOrder[a.status] ?? 999) - (statusOrder[b.status] ?? 999);
+  const statusDelta =
+    (AGENT_STATUS_SORT_ORDER[a.status] ?? 999) - (AGENT_STATUS_SORT_ORDER[b.status] ?? 999);
   if (statusDelta !== 0) {
     return statusDelta;
   }
 
-  return resolveAgentListActivityTime(b) - resolveAgentListActivityTime(a);
+  const timeDelta = resolveAgentListActivityTime(b) - resolveAgentListActivityTime(a);
+  if (timeDelta !== 0) {
+    return timeDelta;
+  }
+
+  return a.id.localeCompare(b.id);
 }
 
 export function selectAgentListItems(
@@ -588,9 +628,7 @@ function buildSerializableConfig(config: AgentSessionConfig): SerializableAgentC
     }
   }
   if (config.toolPolicy) {
-    serializable.toolPolicy = {
-      preapproved: config.toolPolicy.preapproved.map((grant) => ({ ...grant })),
-    };
+    serializable.toolPolicy = structuredClone(config.toolPolicy);
   }
   if (config.systemPrompt) {
     serializable.systemPrompt = config.systemPrompt;

@@ -26,6 +26,7 @@ import {
 } from "./init.js";
 import { addHubPermissionsCommand } from "./permissions.js";
 import type { DaemonTarget } from "../../utils/daemon-target.js";
+import { addHubRunCommand, terminalRunPrompts } from "./run/index.js";
 
 interface HubCommandEnvironment {
   env: Readonly<Record<string, string | undefined>>;
@@ -118,6 +119,15 @@ export function createHubCommand(overrides: Partial<HubCommandEnvironment> = {})
     hub: environment.hub,
     reporter: environment.reporter,
     cwd: environment.cwd,
+  });
+  addHubRunCommand(hub, {
+    env: environment.env,
+    credentials: environment.credentials,
+    hub: environment.hub,
+    reporter: environment.reporter,
+    cwd: environment.cwd,
+    isInteractive: environment.isInteractive,
+    prompts: terminalRunPrompts,
   });
   addHubLogoutCommand(hub, {
     credentials: environment.credentials,

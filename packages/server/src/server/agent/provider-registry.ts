@@ -1,5 +1,5 @@
 import type { Logger } from "pino";
-import type { ProviderOptions, ToolPolicy } from "@getpaseo/protocol/agent-types";
+import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 
 import type {
   AgentClient,
@@ -17,7 +17,6 @@ import type {
   ResolveAgentCreateConfigInput,
   ResolveAgentCreateConfigResult,
   ResolveAgentDefaultModeInput,
-  AgentSessionConfig,
 } from "./agent-sdk-types.js";
 import {
   isDefaultAgentCreateConfigUnattended,
@@ -51,7 +50,7 @@ import { TraeACPAgentClient } from "./providers/trae-acp-agent.js";
 import { MockLoadTestAgentClient } from "./providers/mock-load-test-agent.js";
 import { MockSlowProviderClient } from "./providers/mock-slow-provider.js";
 import { convertLegacyOptions } from "./option-controls.js";
-import { ToolPolicyUnsupportedError, mergeProviderOptions } from "./provider-options.js";
+import { mergeProviderOptions } from "./provider-options.js";
 import {
   AGENT_PROVIDER_DEFINITIONS,
   BUILTIN_PROVIDER_IDS,
@@ -121,12 +120,9 @@ export interface ProviderDefinition extends AgentProviderDefinition {
    * generic ACP providers (which only extend the literal "acp" sentinel).
    */
   derivedFromProviderId: string | null;
+  /** Role-bound sessions may carry daemon-owned exact MCP preapprovals on this provider. */
   supportsExactMcpPreapproval: boolean;
   supportsLaunchWrap: boolean;
-  applyToolPolicy: (
-    config: AgentSessionConfig,
-    toolPolicy: ToolPolicy | undefined,
-  ) => AgentSessionConfig;
   createClient: (logger: Logger) => AgentClient;
   resolveCreateConfig: (input: ResolveAgentCreateConfigInput) => ResolveAgentCreateConfigResult;
   isCreateConfigUnattended: (input: AgentCreateConfigUnattendedInput) => boolean;
@@ -207,57 +203,27 @@ interface ResolvedProvider {
 }
 
 interface ProviderContract {
-  supportsExactMcpPreapproval: boolean;
+  /** The harness approves exact MCP tools itself; role-bound sessions rely on it. */
+  supportsExactMcpPreapproval?: boolean;
   /** Sessions spawn their harness behind an `agent.open.before` wrap. */
   supportsLaunchWrap?: boolean;
-  applyToolPolicy?: (provider: string, toolPolicy: ToolPolicy) => ToolPolicy;
 }
 
 // Every built-in provider that starts a local harness honors a wrap; the mock providers start none.
 const PROVIDER_CONTRACTS: Record<string, ProviderContract> = {
   claude: { supportsExactMcpPreapproval: true, supportsLaunchWrap: true },
   codex: { supportsExactMcpPreapproval: true, supportsLaunchWrap: true },
-  copilot: { supportsExactMcpPreapproval: false, supportsLaunchWrap: true },
+  copilot: { supportsLaunchWrap: true },
   opencode: { supportsExactMcpPreapproval: true, supportsLaunchWrap: true },
-  pi: { supportsExactMcpPreapproval: false, supportsLaunchWrap: true },
-  omp: { supportsExactMcpPreapproval: false, supportsLaunchWrap: true },
+  pi: { supportsLaunchWrap: true },
+  omp: { supportsLaunchWrap: true },
 };
 
-const UNSUPPORTED_PROVIDER_CONTRACT: ProviderContract = {
-  supportsExactMcpPreapproval: false,
-};
+const NO_LAUNCH_WRAP_CONTRACT: ProviderContract = {};
 
 // A user-defined ACP provider is a local command, which starts behind the wrap.
 const CUSTOM_ACP_PROVIDER_CONTRACT: ProviderContract = {
-  supportsExactMcpPreapproval: false,
   supportsLaunchWrap: true,
-};
-
-const HUB_E2E_PROVIDER_ID = "hub-e2e";
-const HUB_E2E_MCP_SERVER = "hub";
-const HUB_E2E_TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/u;
-// The cross-repository Hub harness owns this synthetic provider ID. It exercises the production
-// registry path without extending exact-preapproval support to user-defined ACP providers.
-const HUB_E2E_PROVIDER_CONTRACT: ProviderContract = {
-  ...CUSTOM_ACP_PROVIDER_CONTRACT,
-  supportsExactMcpPreapproval: true,
-  applyToolPolicy: (provider, toolPolicy) => {
-    for (const grant of toolPolicy.preapproved) {
-      if (
-        grant.kind !== "mcp" ||
-        grant.server !== HUB_E2E_MCP_SERVER ||
-        !HUB_E2E_TOOL_NAME.test(grant.tool)
-      ) {
-        throw new ToolPolicyUnsupportedError(
-          provider,
-          `Provider '${provider}' accepts only exact MCP tool grants for the injected '${HUB_E2E_MCP_SERVER}' server`,
-        );
-      }
-    }
-    return {
-      preapproved: toolPolicy.preapproved.map((grant) => ({ ...grant })),
-    };
-  },
 };
 
 const PROVIDER_CLIENT_FACTORIES: Record<string, ProviderClientFactory> = {
@@ -582,6 +548,7 @@ export function wrapSessionProvider(provider: AgentProvider, inner: AgentSession
     respondToPermission: (requestId, response) => inner.respondToPermission(requestId, response),
     describePersistence: () => mapPersistenceHandle(provider, inner.describePersistence()),
     interrupt: () => inner.interrupt(),
+    forceInterrupt: inner.forceInterrupt?.bind(inner),
     stopBackgroundWork: inner.stopBackgroundWork?.bind(inner),
     close: () => inner.close(),
     canStopRuntime: inner.canStopRuntime?.bind(inner),
@@ -628,6 +595,7 @@ function wrapClientProvider(
 ): AgentClient {
   const listImportableSessions = inner.listImportableSessions?.bind(inner);
   const importSession = inner.importSession?.bind(inner);
+  const listCommands = inner.listCommands?.bind(inner);
   const listControls = inner.listControls?.bind(inner);
   const materializeProviderLaunchBinding = inner.materializeProviderLaunchBinding?.bind(inner);
   const archiveNativeSession = inner.archiveNativeSession?.bind(inner);
@@ -728,6 +696,17 @@ function wrapClientProvider(
           })
       : undefined,
     effectiveOptions: (own) => withDefaults(own) ?? {},
+    resolveCapabilities: inner.resolveCapabilities
+      ? (own) => inner.resolveCapabilities!(withDefaults(own))
+      : undefined,
+    listCommands: listCommands
+      ? async (config) =>
+          await listCommands({
+            ...config,
+            provider: inner.provider,
+            providerOptions: withDefaults(config.providerOptions),
+          })
+      : undefined,
     listControls: listControls
       ? async (config) =>
           await listControls({
@@ -805,14 +784,25 @@ function createRegistryEntry(
 
   const decorateModes = (modes: AgentMode[]): AgentMode[] =>
     modes.map((mode) => {
+      if (
+        mode.icon &&
+        mode.colorTier &&
+        mode.permissionTier !== undefined &&
+        mode.isUnattended !== undefined
+      ) {
+        return mode;
+      }
       const definitionMode = resolved.definition.modes.find((d) => d.id === mode.id);
       if (!definitionMode) return mode;
-      const isUnattended = mode.isUnattended ?? definitionMode.isUnattended;
-      if (mode.icon && mode.colorTier && mode.isUnattended === isUnattended) return mode;
       return Object.assign({}, mode, {
         icon: mode.icon ?? definitionMode.icon,
         colorTier: mode.colorTier ?? definitionMode.colorTier,
-        ...(isUnattended !== undefined ? { isUnattended } : {}),
+        ...(mode.permissionTier !== undefined || definitionMode.permissionTier !== undefined
+          ? { permissionTier: mode.permissionTier ?? definitionMode.permissionTier }
+          : {}),
+        ...(mode.isUnattended !== undefined || definitionMode.isUnattended !== undefined
+          ? { isUnattended: mode.isUnattended ?? definitionMode.isUnattended }
+          : {}),
       });
     });
 
@@ -882,19 +872,8 @@ function createRegistryEntry(
     configuration,
     enabled: resolved.enabled,
     derivedFromProviderId: resolved.derivedFromProviderId,
-    supportsExactMcpPreapproval: resolved.contract.supportsExactMcpPreapproval,
+    supportsExactMcpPreapproval: resolved.contract.supportsExactMcpPreapproval === true,
     supportsLaunchWrap: resolved.contract.supportsLaunchWrap === true,
-    applyToolPolicy: (config, toolPolicy) => {
-      if (toolPolicy && !resolved.contract.supportsExactMcpPreapproval) {
-        throw new ToolPolicyUnsupportedError(provider);
-      }
-      return {
-        ...config,
-        toolPolicy: toolPolicy
-          ? (resolved.contract.applyToolPolicy?.(provider, toolPolicy) ?? toolPolicy)
-          : undefined,
-      };
-    },
     createClient: (providerLogger: Logger) =>
       createResolvedProviderClient(providerLogger, provider, resolved),
     resolveCreateConfig: modelClient.resolveCreateConfig ?? resolveDefaultAgentCreateConfig,
@@ -1007,7 +986,7 @@ function buildResolvedBuiltinProviders(
             ompRuntime: options.ompRuntime,
             openCodeBridge: options.openCodeBridge,
           }),
-        contract: PROVIDER_CONTRACTS[definition.id] ?? UNSUPPORTED_PROVIDER_CONTRACT,
+        contract: PROVIDER_CONTRACTS[definition.id] ?? NO_LAUNCH_WRAP_CONTRACT,
         enabled: resolveProviderEnabled({
           providerId: definition.id,
           override,
@@ -1066,10 +1045,7 @@ function addDerivedProviders(
         derivedFromProviderId: null,
         providerOptions: configuredProviderOptions(override),
         createBaseClient: (logger) => createDerivedAcpClient(logger, command, override, providerId),
-        contract:
-          providerId === HUB_E2E_PROVIDER_ID
-            ? HUB_E2E_PROVIDER_CONTRACT
-            : CUSTOM_ACP_PROVIDER_CONTRACT,
+        contract: CUSTOM_ACP_PROVIDER_CONTRACT,
       });
       continue;
     }

@@ -56,6 +56,9 @@ export function enforceRoleAssignmentCapability(
   return {
     ...config,
     modeId,
+    // A preapproval is an `allow` nobody checks: the manager answers with it and providers take it
+    // into their own allow list. The daemon adds the grants for its role tools after this.
+    ...(config.toolPolicy ? { toolPolicy: { ...config.toolPolicy, preapproved: [] } } : {}),
     ...(disablesAutoAccept
       ? {
           providerOptions: {

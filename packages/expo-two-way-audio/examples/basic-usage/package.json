@@ -1,6 +1,6 @@
 {
   "name": "expo-two-way-audio-example",
-  "version": "1.0.0",
+  "version": "0.21.0-paseo.1",
   "private": true,
   "main": "expo/AppEntry.js",
   "scripts": {

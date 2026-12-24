@@ -159,6 +159,11 @@ export function isRuntimePaseoMcpServer(config: McpServerConfig): boolean {
   return runtimePaseoMcpServers.has(config);
 }
 
+export function hasInternalPaseoMcpServer(config: AgentSessionConfig): boolean {
+  const paseoServer = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
+  return paseoServer !== undefined && isInternalPaseoMcpServer(paseoServer);
+}
+
 export function stripInternalPaseoMcpServer(config: AgentSessionConfig): AgentSessionConfig {
   const mcpServers = config.mcpServers;
   if (!mcpServers) {
@@ -166,10 +171,7 @@ export function stripInternalPaseoMcpServer(config: AgentSessionConfig): AgentSe
   }
 
   const paseoServer = mcpServers[PASEO_MCP_SERVER_NAME];
-  if (
-    !paseoServer ||
-    (!isRuntimePaseoMcpServer(paseoServer) && !isLegacyLocalPaseoMcpServer(paseoServer))
-  ) {
+  if (!paseoServer || !isInternalPaseoMcpServer(paseoServer)) {
     return config;
   }
 
@@ -214,16 +216,14 @@ export function stripInternalTrustedSembleMcpServer(
 
 export function withRuntimePaseoMcpServer(params: {
   config: AgentSessionConfig;
-  agentId: string;
   mcpBaseUrl: string | null;
   /** Exact role-ceiling tools that providers may run without a second approval prompt. */
   preapprovedTools?: readonly string[];
   /** Non-secret daemon-run identity used to force provider MCP reconnection after resume. */
   mcpRuntimeId?: string;
   /**
-   * Capability token authenticating the injected connection to the daemon's
-   * Agent MCP endpoint. The daemon password is gated off this route, so without
-   * this header the agent's MCP requests are rejected when a password is set.
+   * Per-agent capability token authenticating the injected connection to the
+   * daemon's `/mcp/agents` endpoint and binding the caller identity server-side.
    */
   mcpAuthToken: string | null;
 }): AgentSessionConfig {
@@ -236,7 +236,6 @@ export function withRuntimePaseoMcpServer(params: {
   }
 
   const runtimeUrl = new URL(params.mcpBaseUrl);
-  runtimeUrl.searchParams.set("callerAgentId", params.agentId);
   if (params.mcpRuntimeId) {
     runtimeUrl.searchParams.set("runtimeInstanceId", params.mcpRuntimeId);
   }
@@ -351,15 +350,19 @@ export function withRuntimeTrustedSembleMcpServer(params: {
   };
 }
 
-function isLegacyLocalPaseoMcpServer(config: McpServerConfig): boolean {
+function isInternalPaseoMcpServer(config: McpServerConfig): boolean {
+  return isRuntimePaseoMcpServer(config) || isLocalAgentMcpServer(config);
+}
+
+// A runtime entry loses its object identity once serialized. The name is reserved, so only
+// a loopback Agent MCP URL is recognised as ours.
+function isLocalAgentMcpServer(config: McpServerConfig): boolean {
   if (config.type !== "http" && config.type !== "sse") return false;
   try {
     const url = new URL(config.url);
     const isLoopback =
       url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]";
-    return (
-      isLoopback && url.pathname === "/mcp/agents" && Boolean(url.searchParams.get("callerAgentId"))
-    );
+    return isLoopback && url.pathname === "/mcp/agents";
   } catch {
     return false;
   }

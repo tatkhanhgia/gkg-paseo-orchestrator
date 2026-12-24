@@ -156,6 +156,16 @@ function storedRecord(
   } as StoredAgentRecord;
 }
 
+function projectedRow(row: AgentTimelineRow): AgentTimelineFetchResult["rows"][number] {
+  return {
+    ...row,
+    seqStart: row.seq,
+    seqEnd: row.seq,
+    sourceSeqRanges: [{ startSeq: row.seq, endSeq: row.seq }],
+    collapsed: [],
+  };
+}
+
 function liveRecord(record: StoredAgentRecord): ManagedAgent {
   return {
     ...record,
@@ -172,7 +182,6 @@ function liveRecord(record: StoredAgentRecord): ManagedAgent {
     inFlightPermissionResponses: new Set(),
     pendingReplacement: false,
     persistence: null,
-    historyPrimed: true,
     lastUserMessageAt: null,
     activeTurnId: null,
     activeTurnStartedAt: null,
@@ -242,7 +251,7 @@ class CheckpointManager {
     return record ? liveRecord(record) : null;
   }
 
-  async fetchDurableTimeline(
+  async fetchTimeline(
     agentId: string,
     options?: { direction?: "tail" | "before" | "after"; limit?: number },
   ): Promise<AgentTimelineFetchResult> {
@@ -262,7 +271,12 @@ class CheckpointManager {
       },
       hasOlder: rows.length < this.timelineRows.length,
       hasNewer: false,
-      rows: agentId === TARGET_ID ? [...rows] : [],
+      startSeq: rows[0]?.seq ?? null,
+      endSeq: rows.at(-1)?.seq ?? null,
+      rows: agentId === TARGET_ID ? rows.map(projectedRow) : [],
+      retirements: [],
+      retirementCount: 0,
+      activeSegmentStartSeq: 0,
     };
   }
 

@@ -28,6 +28,14 @@ export async function resolveAgentIdentifier(
     return { ok: true, agentId: trimmed };
   }
 
+  // A complete agent ID names one agent. When none has it, no prefix or
+  // title answers for it, so a command never acts on a different agent.
+  if (FULL_AGENT_ID_PATTERN.test(trimmed)) {
+    const record = await input.agentStorage.get(trimmed);
+    if (record && !record.internal) return { ok: true, agentId: trimmed };
+    return { ok: false, notFound: true, error: `Agent not found: ${trimmed}` };
+  }
+
   const stored = await input.agentStorage.listAll();
   const storedRecords = stored.filter((record) => !record.internal);
   const knownIds = new Set(storedRecords.map((record) => record.id));
@@ -37,12 +45,6 @@ export async function resolveAgentIdentifier(
 
   if (knownIds.has(trimmed)) {
     return { ok: true, agentId: trimmed };
-  }
-
-  // A complete agent ID names one agent. When none has it, no prefix or
-  // title answers for it, so a command never acts on a different agent.
-  if (FULL_AGENT_ID_PATTERN.test(trimmed)) {
-    return { ok: false, notFound: true, error: `Agent not found: ${trimmed}` };
   }
 
   const prefixMatches = Array.from(knownIds).filter((id) => id.startsWith(trimmed));

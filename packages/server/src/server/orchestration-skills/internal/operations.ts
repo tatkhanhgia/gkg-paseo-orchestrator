@@ -182,8 +182,12 @@ function diff(
   return ops;
 }
 
-function hasInstalledPaseoSkill(disks: readonly TargetSkills[]): boolean {
-  return disks.some((disk) => disk.size > 0);
+/** Retired copies stay in `ops` for removal but never count as an installation. */
+function hasInstalledBundledSkill(
+  disks: readonly TargetSkills[],
+  available: readonly string[],
+): boolean {
+  return disks.some((disk) => available.some((name) => disk.has(name)));
 }
 
 function installedSkillNames(disks: readonly TargetSkills[], names: readonly string[]): string[] {
@@ -233,7 +237,7 @@ export async function getSkillsStatus(
   const allDisks = [...disks, codexDisk];
   const installed = installedSkillNames(allDisks, names);
 
-  if (!hasInstalledPaseoSkill(allDisks))
+  if (!hasInstalledBundledSkill(allDisks, available))
     return { state: "not-installed", ops, available, installed };
   if (ops.length === 0) return { state: "up-to-date", ops, available, installed };
   return { state: "drift", ops, available, installed };

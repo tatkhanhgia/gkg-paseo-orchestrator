@@ -114,8 +114,9 @@ write `const isWeb = Platform.OS === "web"` locally. The four gates (`isWeb`, `i
 `.web.ts`/`.native.ts`/`.electron.ts` file-extension rules are in
 [docs/platform-gating.md](docs/platform-gating.md) — read it before adding any platform branch.
 Two rules crash or silently break when missed: never touch DOM APIs outside an `isWeb` guard, and
-never use `onPointerEnter`/`onPointerLeave` (hover never fires on native iOS — use
-`isHovered || isNative || isCompact` for hover-to-show UI).
+never gate hover-to-show UI on `isNative` (a touch-first browser cannot hover either): call
+`useRevealsWithoutHover()` unconditionally and use `isHovered || revealsWithoutHover`, per
+[docs/hover.md](docs/hover.md).
 
 ## Debugging
 

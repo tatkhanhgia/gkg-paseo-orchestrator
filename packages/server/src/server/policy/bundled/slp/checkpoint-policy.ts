@@ -566,6 +566,8 @@ function summarizeTimelineItem(item: AgentTimelineItem): string {
       return `compaction activity status=${item.status}`;
     case "notification":
       return `notification activity observed level=${item.level}`;
+    case "provider_switch":
+      return `provider switch observed ${item.fromProvider} -> ${item.toProvider}`;
     case "plugin":
       return `plugin row observed plugin=${item.pluginId} kind=${item.kind} (content omitted)`;
   }
@@ -603,6 +605,9 @@ function timelineTextForClaimMatching(item: AgentTimelineItem): string {
       return "compaction";
     case "notification":
       return item.message;
+    case "provider_switch":
+      // A switch marker is daemon bookkeeping, not an evidence source.
+      return "";
     case "plugin":
       // Plugin row data is plugin-owned and not an evidence source.
       return "";

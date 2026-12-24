@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import type { ComposerTrackPillSegment } from "@/composer/tracks";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
-import { isAgentRunning } from "@getpaseo/protocol/agent-state-bucket";
+import { deriveAgentStateBucket } from "@getpaseo/protocol/agent-state-bucket";
 import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
 import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
 import { STATUS_BUCKET_ORDER } from "@/utils/sidebar-agent-state";
@@ -11,7 +11,7 @@ import { providerSubagentLifecycleStatus } from "./provider-store";
 
 function presentationStatus(row: SubagentRow) {
   if (row.kind === "paseo") {
-    if (row.turn.phase === "open") return "running";
+    if (row.turn.phase !== "idle") return "running";
     return row.status === "running" ? "idle" : row.status;
   }
   return providerSubagentLifecycleStatus(row.status);
@@ -23,11 +23,12 @@ function presentationStatus(row: SubagentRow) {
  */
 export function deriveSubagentStatusBucket(
   status: AgentLifecycleStatus,
-  backgroundWork?: AgentBackgroundWorkSummary | null,
+  waiting?: { backgroundWork?: AgentBackgroundWorkSummary | null; waitingOn?: number | null },
 ): SidebarStateBucket {
   if (status === "error") return "failed";
-  if (isAgentRunning({ status, backgroundWork })) return "running";
-  return "done";
+  // Running, waiting and done come from the shared rule, so the track cannot disagree with the
+  // sidebar about a child that has ended its turn with background work still alive.
+  return deriveAgentStateBucket({ status, ...waiting });
 }
 
 export interface SubagentRowPresentationData {
@@ -52,7 +53,6 @@ export function buildSubagentRowPresentationData(row: SubagentRow): SubagentRowP
       ? `${permissionCount} ${permissionCount === 1 ? "approval" : "approvals"} needed`
       : null;
   const subtitle = permissionSubtitle ?? providerSubtitle ?? (description ? title : null);
-  const status = presentationStatus(row);
   return {
     key: `${row.kind}_subagent_${row.id}`,
     kind: "agent",
@@ -60,11 +60,17 @@ export function buildSubagentRowPresentationData(row: SubagentRow): SubagentRowP
     subtitle: subtitle ?? "",
     titleState: label ? "ready" : "loading",
     // A child waiting on a permission needs the user, whatever it is doing otherwise.
-    statusBucket:
-      permissionCount > 0
-        ? "needs_input"
-        : deriveSubagentStatusBucket(status, row.kind === "paseo" ? row.backgroundWork : undefined),
+    statusBucket: permissionCount > 0 ? "needs_input" : lifecycleStatusBucket(row),
   };
+}
+
+function lifecycleStatusBucket(row: SubagentRow): SidebarStateBucket {
+  return deriveSubagentStatusBucket(
+    presentationStatus(row),
+    row.kind === "paseo"
+      ? { backgroundWork: row.backgroundWork, waitingOn: row.waitingOn }
+      : undefined,
+  );
 }
 
 type ActiveStatusBucket = Exclude<SidebarStateBucket, "done">;
@@ -94,8 +100,8 @@ export interface SubagentPillPresentation {
  * "1 failed" over a child that is still working says the fan-out has stopped. Every state present
  * gets its own mark and its own count, in the order the sidebar's status groups list them.
  *
- * It stays one line because subagent rows only ever reach three states — see
- * `buildSubagentRowPresentationData`, which reports no attention of its own — so the pill is two
+ * It stays one line because subagent rows only ever reach four states — see
+ * `buildSubagentRowPresentationData`, which reports no attention of its own — so the pill is three
  * segments at worst, and falls back to naming what it opens once nothing is happening.
  */
 export function buildSubagentPillPresentation(
@@ -136,6 +142,8 @@ function statusLabel(t: TFunction, bucket: ActiveStatusBucket, count: number): s
   switch (bucket) {
     case "running":
       return t("subagents.pillLabelWorking", { count });
+    case "waiting":
+      return t("subagents.pillLabelWaiting", { count });
     case "failed":
       return t("subagents.pillLabelFailed", { count });
     case "needs_input":
@@ -157,12 +165,7 @@ function totalLabel(t: TFunction, total: number): string {
  */
 function summarizeSubagentStatus(rows: readonly SubagentRow[]): SubagentStatusCount[] {
   // Permissions have their own segment in the pill, so these buckets come from lifecycle alone.
-  const buckets = rows.map((row) =>
-    deriveSubagentStatusBucket(
-      presentationStatus(row),
-      row.kind === "paseo" ? row.backgroundWork : undefined,
-    ),
-  );
+  const buckets = rows.map(lifecycleStatusBucket);
   return ACTIVE_STATUS_BUCKET_ORDER.flatMap((bucket) => {
     const count = buckets.filter((candidate) => candidate === bucket).length;
     return count > 0 ? [{ bucket, count }] : [];

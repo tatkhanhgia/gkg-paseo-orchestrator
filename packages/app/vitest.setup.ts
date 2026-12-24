@@ -29,6 +29,27 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
     }),
   },
 }));
+
+// JSDOM has no layout engine, so documentElement.clientWidth/Height stay 0 even though
+// window.innerWidth/Height default to 1024x768. Forward them so react-native-web's
+// Dimensions.get("window") reads the JSDOM viewport rather than 0x0.
+if (
+  typeof window !== "undefined" &&
+  typeof document !== "undefined" &&
+  document.documentElement &&
+  document.documentElement.clientWidth === 0 &&
+  window.innerWidth > 0
+) {
+  Object.defineProperty(document.documentElement, "clientWidth", {
+    configurable: true,
+    get: () => window.innerWidth,
+  });
+  Object.defineProperty(document.documentElement, "clientHeight", {
+    configurable: true,
+    get: () => window.innerHeight,
+  });
+}
+
 // JSDOM has no CSS media-query engine. Give native-web libraries the browser API
 // with no active preferences; responsive behavior is exercised in Chromium.
 if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {
@@ -101,7 +122,7 @@ vi.mock("@xterm/addon-ligatures", () => ({
 
 // react-native-svg and expo-linking test doubles live in test-stubs/ and reach
 // every vitest project through the resolve.alias in vitest.config.ts, same as
-// react-native-unistyles and lucide-react-native.
+// react-native-unistyles. Lucide icons are stubbed by the lucide-icon-stubs plugin there.
 
 const RouterPassthrough = ({ children }: { children?: React.ReactNode }) => children;
 

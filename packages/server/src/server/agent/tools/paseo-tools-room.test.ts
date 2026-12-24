@@ -100,6 +100,10 @@ class RoomAgentStorageFake {
     return null;
   }
 
+  public async listActive(): Promise<StoredAgentRecord[]> {
+    return [];
+  }
+
   public async list(): Promise<StoredAgentRecord[]> {
     return [];
   }

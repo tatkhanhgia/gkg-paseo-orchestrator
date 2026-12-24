@@ -45,7 +45,10 @@ interface Children {
 }
 
 vi.mock("react-native", () => ({
-  Platform: { OS: "web" },
+  Platform: {
+    OS: "web",
+    select: (options: Record<string, unknown>) => options.web ?? options.default,
+  },
   Alert: { alert: vi.fn() },
   View: ({ children, testID }: Children & { testID?: string }) =>
     React.createElement("div", { "data-testid": testID }, children),

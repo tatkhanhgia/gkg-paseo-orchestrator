@@ -11,7 +11,12 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ChatMessage, ChatRoomDetail } from "@getpaseo/protocol/chat/types";
 import { router } from "expo-router";
-import { MessageSquare, Plus, Reply, Trash2, UserRound, X } from "lucide-react-native";
+import MessageSquare from "lucide-react-native/icons/message-square";
+import Plus from "lucide-react-native/icons/plus";
+import Reply from "lucide-react-native/icons/reply";
+import Trash2 from "lucide-react-native/icons/trash";
+import UserRound from "lucide-react-native/icons/user-round";
+import X from "lucide-react-native/icons/x";
 import { Pressable, ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { BackHeader } from "@/components/headers/back-header";

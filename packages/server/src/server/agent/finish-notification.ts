@@ -608,6 +608,24 @@ export async function cancelFinishNotificationWatch(
 }
 
 /**
+ * Forgets the run a still-active watch observed. For a message the recipient would not take yet:
+ * the run in progress is not the one the watch waits for.
+ */
+export async function forgetFinishNotificationRun(
+  dependencies: FinishNotificationDependencies,
+  params: { childAgentId: string; watch: FinishNotificationWatch },
+): Promise<void> {
+  await updateRecordFor(dependencies)(params.childAgentId, (record) => {
+    const watches = (record.finishNotificationWatches ?? []).map((watch) =>
+      watch.watchId === params.watch.watchId && watch.status === "active"
+        ? Object.assign({}, watch, { observedRunId: null, observedRunStartedAt: null })
+        : watch,
+    );
+    return { record: { ...record, finishNotificationWatches: watches }, result: undefined };
+  });
+}
+
+/**
  * Persists the intent to notify `callerAgentId` about `childAgentId`'s next
  * run outcome. Callers that control launch ordering (create-agent) MUST call
  * this BEFORE dispatching the initial prompt so a crash between registration

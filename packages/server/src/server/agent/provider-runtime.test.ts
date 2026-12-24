@@ -12,8 +12,8 @@ afterEach(() => {
 describe("agent provider runtime", () => {
   test("keeps the OpenCode bridge dormant while Product policy disables the provider", async () => {
     const start = vi.spyOn(OpenCodeBridge.prototype, "start").mockResolvedValue();
-    const setManifestCatalog = vi
-      .spyOn(OpenCodeBridge.prototype, "setManifestCatalog")
+    const setManifestCatalogFactory = vi
+      .spyOn(OpenCodeBridge.prototype, "setManifestCatalogFactory")
       .mockImplementation(() => undefined);
     const close = vi.spyOn(OpenCodeBridge.prototype, "close").mockResolvedValue();
     const runtime = await createAgentProviderRuntime({
@@ -21,13 +21,14 @@ describe("agent provider runtime", () => {
       logger: createTestLogger(),
       snapshotManager: {},
     });
+    const factory = () => emptyCatalog();
 
     expect(runtime.snapshotManager.getAgentManagerProviderState().clients.opencode).toBeUndefined();
-    runtime.setPaseoToolCatalog(emptyCatalog());
+    runtime.setPaseoToolCatalogFactory(factory);
     await Promise.all([runtime.shutdown(), runtime.shutdown()]);
 
     expect(start).not.toHaveBeenCalled();
-    expect(setManifestCatalog).not.toHaveBeenCalled();
+    expect(setManifestCatalogFactory).not.toHaveBeenCalled();
     expect(close).not.toHaveBeenCalled();
   });
 });

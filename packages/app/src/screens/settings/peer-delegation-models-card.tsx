@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { Alert, Text, View } from "react-native";
-import { ArrowDown, ArrowUp } from "lucide-react-native";
+import ArrowDown from "lucide-react-native/icons/arrow-down";
+import ArrowUp from "lucide-react-native/icons/arrow-up";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { ProviderSnapshotEntry } from "@getpaseo/protocol/agent-types";
 import type {
@@ -11,6 +12,7 @@ import type {
 import { resolvePeerDelegationProviderPriority } from "@getpaseo/protocol/peer-delegation-priority";
 import { isPeerDelegationProviderAdmitted } from "@getpaseo/protocol/provider-config";
 import { AgentProfileGlyph } from "@/agent-profiles";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
@@ -22,7 +24,6 @@ import { Switch } from "@/components/ui/switch";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostFeature } from "@/runtime/host-features";
-import { settingsStyles } from "@/styles/settings";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 
 const ThemedArrowUp = withUnistyles(ArrowUp);
@@ -337,29 +338,21 @@ export function PeerDelegationProfilesCard({ serverId }: { serverId: string }) {
 
   if (!isSupported) {
     return (
-      <View style={[settingsStyles.card, styles.card]} testID="peer-delegation-profiles-card">
-        <View style={settingsStyles.row}>
-          <View style={settingsStyles.rowContent}>
-            <Text style={settingsStyles.rowTitle}>Lead → Peer profiles</Text>
-            <Text style={settingsStyles.rowHint}>
-              Update the daemon to configure Peer delegation with Agent Profiles.
-            </Text>
-          </View>
-        </View>
-      </View>
+      <SettingsCard testID="peer-delegation-profiles-card">
+        <SettingsRow
+          label="Lead → Peer profiles"
+          hint="Update the daemon to configure Peer delegation with Agent Profiles."
+        />
+      </SettingsCard>
     );
   }
 
   return (
-    <View style={[settingsStyles.card, styles.card]} testID="peer-delegation-profiles-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>Allow Lead → Peer delegation</Text>
-          <Text style={settingsStyles.rowHint}>
-            Lead can launch only the Agent Profiles selected below. Subrole, profile notes, and
-            provider priority guide routing; an empty selection blocks new Peers.
-          </Text>
-        </View>
+    <SettingsCard testID="peer-delegation-profiles-card">
+      <SettingsRow
+        label="Allow Lead → Peer delegation"
+        hint="Lead can launch only the Agent Profiles selected below. Subrole, profile notes, and provider priority guide routing; an empty selection blocks new Peers."
+      >
         <Switch
           value={policy.enabled}
           onValueChange={handleEnabledChange}
@@ -367,142 +360,111 @@ export function PeerDelegationProfilesCard({ serverId }: { serverId: string }) {
           accessibilityLabel={`${policy.enabled ? "Disable" : "Enable"} Lead to Peer delegation`}
           testID="peer-delegation-policy-enabled"
         />
-      </View>
+      </SettingsRow>
       {policy.enabled ? (
-        <>
-          <View style={[settingsStyles.row, styles.runModeRow]}>
-            <View style={settingsStyles.rowContent}>
-              <Text style={settingsStyles.rowTitle}>Peer runtime</Text>
-              <Text style={settingsStyles.rowHint}>
-                Guarded may pause at provider approval boundaries. Unattended requires a qualified
-                no-prompt mode and fails closed when none exists.
-              </Text>
-            </View>
-            <SegmentedControl
-              options={[...RUN_MODE_OPTIONS]}
-              value={policy.runMode}
-              onValueChange={handleRunModeChange}
-              size="sm"
-              testID="peer-run-mode"
-            />
-          </View>
-          <View style={[settingsStyles.row, styles.defaultSubroleRow]}>
-            <View style={settingsStyles.rowContent}>
-              <Text style={settingsStyles.rowTitle}>Default generic Peer</Text>
-              <Text style={settingsStyles.rowHint}>
-                Used only when Lead omits launchProfileId. The daemon resolves the matching profile
-                from the first configured provider and records the exact choice.
-              </Text>
-            </View>
-            {defaultSubroleSupported ? (
-              <View style={styles.defaultSubroleControl}>
-                <SelectField
-                  label="Default generic Peer"
-                  value={defaultSubroleSelection}
-                  selectedDisplay={defaultSubroleDisplay}
-                  options={DEFAULT_SUBROLE_OPTIONS}
-                  onChange={handleDefaultSubroleChange}
-                  placeholder="Require exact profile"
-                  emptyText="No Peer subroles available"
-                  disabled={savingKey !== null}
-                  searchable={false}
-                  title="Default generic Peer"
-                  size="sm"
-                  field={false}
-                  testID="peer-default-subrole-field"
-                  triggerTestID="peer-default-subrole-trigger"
-                />
-              </View>
-            ) : (
-              <Text style={styles.priorityUnavailable}>
-                Update the daemon to configure a generic Peer default.
-              </Text>
-            )}
-          </View>
-          {providerPriority.length > 0 ? (
-            <View style={styles.prioritySection} testID="peer-provider-priority-list">
-              <View style={styles.priorityHeader}>
-                <Text style={settingsStyles.rowTitle}>Provider priority</Text>
-                <Text style={settingsStyles.rowHint}>
-                  Lead chooses a matching profile from the earliest suitable provider, then launches
-                  that exact profile.
-                </Text>
-              </View>
-              {prioritySupported ? (
-                providerPriority.map((provider, index) => (
-                  <ProviderPriorityRow
-                    key={provider}
-                    provider={provider}
-                    label={
-                      entries?.find((candidate) => candidate.provider === provider)?.label ??
-                      provider
-                    }
-                    rank={index + 1}
-                    isFirst={index === 0}
-                    isLast={index === providerPriority.length - 1}
-                    disabled={savingKey !== null}
-                    onMove={handlePriorityMove}
-                  />
-                ))
-              ) : (
-                <Text style={styles.priorityUnavailable}>
-                  Update the daemon to configure Peer provider priority.
-                </Text>
-              )}
-            </View>
-          ) : null}
-          <View style={styles.profileList} testID="peer-delegation-profile-list">
-            {profiles.map((profile) => {
-              const presentation = presentProfile(profile, entries, config?.providers);
-              const selected = selectedIds.has(profile.id);
-              return (
-                <PeerProfilePolicyRow
-                  key={profile.id}
-                  profile={profile}
-                  presentation={presentation}
-                  selected={selected}
-                  disabled={savingKey !== null || (!selected && !presentation.available)}
-                  onChange={handleProfileChange}
-                />
-              );
-            })}
-            {profiles.length === 0 ? (
-              <Text style={styles.empty}>
-                Create an Agent Profile below, then return here to allow it for Peer delegation.
-              </Text>
-            ) : null}
-          </View>
-        </>
+        <SettingsRow
+          label="Peer runtime"
+          hint="Guarded may pause at provider approval boundaries. Unattended requires a qualified no-prompt mode and fails closed when none exists."
+        >
+          <SegmentedControl
+            options={[...RUN_MODE_OPTIONS]}
+            value={policy.runMode}
+            onValueChange={handleRunModeChange}
+            size="sm"
+            testID="peer-run-mode"
+          />
+        </SettingsRow>
       ) : null}
-    </View>
+      {policy.enabled ? (
+        <SettingsRow
+          label="Default generic Peer"
+          hint="Used only when Lead omits launchProfileId. The daemon resolves the matching profile from the first configured provider and records the exact choice."
+        >
+          {defaultSubroleSupported ? (
+            <View style={styles.defaultSubroleControl}>
+              <SelectField
+                label="Default generic Peer"
+                value={defaultSubroleSelection}
+                selectedDisplay={defaultSubroleDisplay}
+                options={DEFAULT_SUBROLE_OPTIONS}
+                onChange={handleDefaultSubroleChange}
+                placeholder="Require exact profile"
+                emptyText="No Peer subroles available"
+                disabled={savingKey !== null}
+                searchable={false}
+                title="Default generic Peer"
+                size="sm"
+                field={false}
+                testID="peer-default-subrole-field"
+                triggerTestID="peer-default-subrole-trigger"
+              />
+            </View>
+          ) : (
+            <Text style={styles.priorityUnavailable}>
+              Update the daemon to configure a generic Peer default.
+            </Text>
+          )}
+        </SettingsRow>
+      ) : null}
+      {policy.enabled && providerPriority.length > 0 ? (
+        <View testID="peer-provider-priority-list">
+          <SettingsRow
+            label="Provider priority"
+            hint="Lead chooses a matching profile from the earliest suitable provider, then launches that exact profile."
+          />
+          {prioritySupported ? (
+            providerPriority.map((provider, index) => (
+              <ProviderPriorityRow
+                key={provider}
+                provider={provider}
+                label={
+                  entries?.find((candidate) => candidate.provider === provider)?.label ?? provider
+                }
+                rank={index + 1}
+                isFirst={index === 0}
+                isLast={index === providerPriority.length - 1}
+                disabled={savingKey !== null}
+                onMove={handlePriorityMove}
+              />
+            ))
+          ) : (
+            <Text style={styles.priorityUnavailable}>
+              Update the daemon to configure Peer provider priority.
+            </Text>
+          )}
+        </View>
+      ) : null}
+      {policy.enabled ? (
+        <View testID="peer-delegation-profile-list">
+          {profiles.map((profile) => {
+            const presentation = presentProfile(profile, entries, config?.providers);
+            const selected = selectedIds.has(profile.id);
+            return (
+              <PeerProfilePolicyRow
+                key={profile.id}
+                profile={profile}
+                presentation={presentation}
+                selected={selected}
+                disabled={savingKey !== null || (!selected && !presentation.available)}
+                onChange={handleProfileChange}
+              />
+            );
+          })}
+          {profiles.length === 0 ? (
+            <Text style={styles.empty}>
+              Create an Agent Profile below, then return here to allow it for Peer delegation.
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+    </SettingsCard>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  card: { overflow: "hidden" },
-  runModeRow: {
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
-  },
-  defaultSubroleRow: {
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
-  },
   defaultSubroleControl: {
     width: 230,
-    maxWidth: "45%",
-  },
-  profileList: {
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
-  },
-  prioritySection: {
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
-  },
-  priorityHeader: {
-    paddingHorizontal: theme.spacing[4],
-    paddingVertical: theme.spacing[3],
+    maxWidth: "100%",
   },
   priorityRow: {
     minHeight: 52,

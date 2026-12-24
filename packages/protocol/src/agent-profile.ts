@@ -53,7 +53,7 @@ export const AgentProfileLaunchReceiptSchema = z
 export type AgentProfileLaunchReceipt = z.infer<typeof AgentProfileLaunchReceiptSchema>;
 
 export const AgentSkillSelectionSchema = z.discriminatedUnion("mode", [
-  z.object({ mode: z.literal("all") }).strict(),
-  z.object({ mode: z.literal("custom"), skills: z.array(z.string()) }).strict(),
+  z.object({ mode: z.literal("all") }),
+  z.object({ mode: z.literal("custom"), skills: z.array(z.string()) }),
 ]);
 export type AgentSkillSelection = z.infer<typeof AgentSkillSelectionSchema>;

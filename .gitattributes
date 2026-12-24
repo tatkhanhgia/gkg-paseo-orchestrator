@@ -3,3 +3,5 @@ foundation/dist/references/demonthorn-agent-orchestration-deep-dive.md whitespac
 foundation/dist/** -text
 # The bundled Central lock hashes these source bytes. Preserve the Git blobs on Windows as well.
 components/beads-central-src/** -text
+packages/app/gpui/package-lock.json linguist-generated
+packages/app/gpui/desktop/Cargo.lock linguist-generated

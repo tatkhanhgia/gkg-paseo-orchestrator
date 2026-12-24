@@ -1,10 +1,13 @@
 import equal from "fast-deep-equal";
-import { Plus, Save, Trash2 } from "lucide-react-native";
+import Plus from "lucide-react-native/icons/plus";
+import Save from "lucide-react-native/icons/save";
+import Trash2 from "lucide-react-native/icons/trash";
 import { useCallback, useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import type { ExternalEffectCatalogEntry } from "@getpaseo/protocol/external-effect-catalog";
 
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
@@ -128,16 +131,11 @@ export function ExternalEffectsCard({ serverId }: { serverId: string }) {
   if (!supported) return null;
 
   return (
-    <View style={settingsStyles.card} testID="host-external-effects-card">
-      <View style={styles.header}>
-        <View style={styles.headerCopy}>
-          <Text style={settingsStyles.rowTitle}>External access presets</Text>
-          <Text style={settingsStyles.rowHint}>
-            Named grants you can tick when creating an assignment, instead of retyping them. A
-            ticked preset is written into the assignment contract for the agent to obey; it does not
-            sandbox anything, so keep the credentials themselves scoped too.
-          </Text>
-        </View>
+    <SettingsCard testID="host-external-effects-card">
+      <SettingsRow
+        label="External access presets"
+        hint="Named grants you can tick when creating an assignment, instead of retyping them. A ticked preset is written into the assignment contract for the agent to obey; it does not sandbox anything, so keep the credentials themselves scoped too."
+      >
         <Button
           variant="default"
           size="sm"
@@ -149,11 +147,11 @@ export function ExternalEffectsCard({ serverId }: { serverId: string }) {
         >
           Save
         </Button>
-      </View>
+      </SettingsRow>
 
       <View style={styles.body}>
         {draft.length === 0 ? (
-          <Text style={settingsStyles.rowHint} testID="external-effects-empty">
+          <Text style={styles.emptyText} testID="external-effects-empty">
             No presets yet. Assignments can still be granted access by typing it in the composer.
           </Text>
         ) : (
@@ -190,23 +188,13 @@ export function ExternalEffectsCard({ serverId }: { serverId: string }) {
           </Button>
         </View>
       </View>
-    </View>
+    </SettingsCard>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  header: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: theme.spacing[3],
-    paddingHorizontal: theme.spacing[4],
-    paddingVertical: theme.spacing[4],
-  },
-  headerCopy: { flex: 1 },
+  emptyText: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   body: {
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
     paddingHorizontal: theme.spacing[4],
     paddingVertical: theme.spacing[4],
     gap: theme.spacing[3],
