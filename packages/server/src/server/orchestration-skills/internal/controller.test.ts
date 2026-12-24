@@ -362,7 +362,6 @@ describe("skills controller", () => {
   });
 
   it("leaves current skills uninstalled at startup when only retired paseo-loop exists", async () => {
-    await rm(path.join(harness.targets.sourceDir, "paseo-loop"), { recursive: true });
     const retired = path.join(harness.targets.claudeDir, "paseo-loop");
     await mkdir(retired, { recursive: true });
     await writeFile(path.join(retired, "SKILL.md"), "loop-v1");
@@ -379,7 +378,6 @@ describe("skills controller", () => {
     await harness.controller.install();
     await writeUserFile(harness.targets, "paseo-loop", "SKILL.md", "loop-v1");
     await writeUserFile(harness.targets, "paseo-loop", "notes/mine.md", "keep this");
-    await rm(path.join(harness.targets.sourceDir, "paseo-loop"), { recursive: true });
 
     await harness.controller.autoUpdate();
     expect(await readUserFile(harness.targets, "paseo-loop", "SKILL.md")).toEqual([
@@ -392,8 +390,8 @@ describe("skills controller", () => {
     expect(await harness.controller.save({ mode: "all" })).toEqual({
       state: "drift",
       ops: [{ kind: "delete", name: "paseo-loop" }],
-      available: ["paseo", "paseo-advisor"],
-      installed: BUNDLED_SKILLS,
+      available: BUNDLED_SKILLS,
+      installed: ["paseo", "paseo-advisor", "paseo-loop", "paseo-mapper"],
       selection: { mode: "all" },
       confirmationRequired: { removals: ["paseo-loop"] },
     });
@@ -409,16 +407,16 @@ describe("skills controller", () => {
     ).toEqual({
       state: "up-to-date",
       ops: [],
-      available: ["paseo", "paseo-advisor"],
-      installed: ["paseo", "paseo-advisor"],
+      available: BUNDLED_SKILLS,
+      installed: BUNDLED_SKILLS,
       selection: { mode: "all" },
       confirmationRequired: null,
     });
     expect(await installedEverywhere(harness.targets)).toEqual([
-      ["paseo", "paseo-advisor"],
-      ["paseo", "paseo-advisor"],
+      BUNDLED_SKILLS,
+      BUNDLED_SKILLS,
       [],
-      ["paseo", "paseo-advisor"],
+      BUNDLED_SKILLS,
     ]);
   });
 
