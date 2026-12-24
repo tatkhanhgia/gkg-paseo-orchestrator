@@ -238,9 +238,8 @@ test("revalidates assignment expiry after resume and mode preparation before pro
       prompt: "This must not reach the provider.",
       sessionMode: "read-only",
       replaceRunning: false,
-      waitForRunStart: true,
       logger,
-    });
+    }).then((result) => (result.disposition === "turn_started" ? result.started : undefined));
 
     await client.resumeEntered.promise;
     vi.setSystemTime(new Date(originalNow.getTime() + 1_001));

@@ -780,8 +780,6 @@ test.each(["mode", "thinking", "rewind"])(
         logger,
         prompt: "continue",
         sessionMode: "full",
-        // Start admission reads the agent record before the provider sees the prompt.
-        waitForRunStart: true,
       });
       expect(
         runtime.recordedLaunches.filter((launch) => launch.session === sessionFile),
