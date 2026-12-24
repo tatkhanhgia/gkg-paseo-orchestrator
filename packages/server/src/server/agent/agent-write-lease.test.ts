@@ -48,6 +48,8 @@ function scenario() {
   };
   const manager: AgentManager = Object.create(AgentManager.prototype);
   Reflect.set(manager, "registry", storage);
+  Reflect.set(manager, "agents", new Map([...records.keys()].map((id) => [id, { id }])));
+  Reflect.set(manager, "collectingRuntimes", new Set());
   Reflect.set(manager, "requireAgent", (id: string) => ({
     id,
     roleBinding: records.get(id)?.roleBinding,
@@ -126,7 +128,6 @@ test.each(["already released", "still being released"])(
     const session = { tryHandleOutOfBand: () => ({ run }) };
     Reflect.set(testCase.manager, "getAgent", () => ({ id: "lead-old" }));
     Reflect.set(testCase.manager, "agents", new Map([["lead-old", { id: "lead-old", session }]]));
-    Reflect.set(testCase.manager, "collectingRuntimes", new Set());
     Reflect.set(testCase.manager, "historySessions", new WeakSet());
 
     // The release holds the authority lock while the predecessor runtime closes.

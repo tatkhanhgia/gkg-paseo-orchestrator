@@ -454,10 +454,9 @@ it("announces shared content without retransmitting models or hashing discovery 
   const manager = new Manager({
     logger: pino({ level: "silent" }),
     providerOverrides: Object.fromEntries(
-      ["codex", "claude", "pi", "opencode", "copilot", "omp"].map((provider) => [
-        provider,
-        { enabled: provider === "codex" },
-      ]),
+      ["codex", "claude", "pi", "opencode", "copilot", "omp", "gemini-antigravity"].map(
+        (provider) => [provider, { enabled: provider === "codex" }],
+      ),
     ),
     extraClients: {
       codex: {
@@ -780,7 +779,7 @@ it.each(["full", "embedded", "references"])(
 it("answers a new directory with a hash the client holds and transfers a body only when its catalog differs", async () => {
   const { ProviderSnapshotManager: Manager } =
     await import("../../agent/provider-snapshot-manager.js");
-  const providers = ["codex", "opencode"];
+  const providers = ["codex", "pi"];
   const client = {
     capabilities: {
       supportsStreaming: false,
@@ -803,10 +802,9 @@ it("answers a new directory with a hash the client holds and transfers a body on
   const manager = new Manager({
     logger: pino({ level: "silent" }),
     providerOverrides: Object.fromEntries(
-      ["codex", "claude", "pi", "opencode", "copilot", "omp"].map((provider) => [
-        provider,
-        { enabled: providers.includes(provider) },
-      ]),
+      ["codex", "claude", "pi", "opencode", "copilot", "omp", "gemini-antigravity"].map(
+        (provider) => [provider, { enabled: providers.includes(provider) }],
+      ),
     ),
     extraClients: {
       codex: {
@@ -820,13 +818,13 @@ it("answers a new directory with a hash the client holds and transfers a body on
         },
       },
       // Discovered per directory: only the content says whether two directories agree.
-      opencode: {
+      pi: {
         ...client,
-        provider: "opencode",
+        provider: "pi",
         async fetchCatalog(options) {
           const id =
             options.scope === "workspace" && options.cwd.endsWith("custom") ? "local" : "zen";
-          return { models: [{ provider: "opencode", id, label: id }], modes: [] };
+          return { models: [{ provider: "pi", id, label: id }], modes: [] };
         },
       },
     },
@@ -839,6 +837,7 @@ it("answers a new directory with a hash the client holds and transfers a body on
       emit: (message) => emitted.push(message),
       isProviderVisibleToClient: () => true,
       supportsCustomModeIcons: () => true,
+      supportsPluginRoleLaunchHookReceipt: () => true,
       supportsCompactProviderSnapshots: () => true,
       supportsProviderSnapshotReferences: () => true,
       publishSnapshot: () => {},

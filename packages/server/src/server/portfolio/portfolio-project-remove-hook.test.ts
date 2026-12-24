@@ -11,6 +11,7 @@ import { FileBackedPortfolioService } from "./portfolio-service.js";
 import { FileBackedPortfolioStore } from "./portfolio-store.js";
 import { Session, type SessionOptions } from "../session.js";
 import { OWNER_PERMISSIONS } from "../authorization/index.js";
+import { ProjectIconStore } from "../../utils/project-custom-icon.js";
 import { WorkspaceAutoName } from "../workspace-auto-name.js";
 import {
   asAgentManager,
@@ -20,8 +21,11 @@ import {
   asDownloadTokenStore,
   asScheduleService,
   asPushNotifications,
-  createAgentRequestsStub,
+  createAgentMessageDeliveryStub,
+  createMessageReceiptsStub,
   createProviderSnapshotManagerStub,
+  createTestCreationService,
+  createTestProjectConfigResources,
   findByType,
 } from "../test-utils/session-stubs.js";
 import { createNoopWorkspaceGitService } from "../test-utils/workspace-git-service-stub.js";
@@ -76,6 +80,7 @@ describe("project.remove.request portfolio scrub hook", () => {
       initialize: vi.fn(),
       existsOnDisk: vi.fn(),
       list: vi.fn().mockResolvedValue([]),
+      listActive: vi.fn().mockResolvedValue([]),
       get: vi.fn(),
       update: vi.fn(),
       upsert: vi.fn(),
@@ -89,10 +94,14 @@ describe("project.remove.request portfolio scrub hook", () => {
       permissions: OWNER_PERMISSIONS,
       onMessage,
       logger,
-      agentRequests: createAgentRequestsStub(),
+      messageReceipts: createMessageReceiptsStub(),
+      agentMessages: createAgentMessageDeliveryStub(),
+      creationService: createTestCreationService(),
+      ...createTestProjectConfigResources(),
       downloadTokenStore: asDownloadTokenStore(),
       pushNotifications: asPushNotifications(),
       paseoHome,
+      projectIconStore: new ProjectIconStore({ paseoHome }),
       agentManager,
       agentStorage: asAgentStorage({
         list: vi.fn().mockResolvedValue([]),

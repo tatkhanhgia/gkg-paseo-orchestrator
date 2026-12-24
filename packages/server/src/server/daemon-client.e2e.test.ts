@@ -226,6 +226,8 @@ test("DaemonClient uploads a >24 MiB multi-photo batch sequentially with support
     createSession: {
       value: async (...args: Parameters<AgentClient["createSession"]>) => {
         const session = await claude.createSession(...args);
+        // Title generation runs on an internal session of the same provider.
+        if (args[0].internal) return session;
         const origStartTurn = session.startTurn.bind(session);
         session.startTurn = (prompt, options) => {
           receivedPrompts.push(prompt);
@@ -357,10 +359,10 @@ test("DaemonClient uploads a >24 MiB multi-photo batch sequentially with support
           {
             type: "uploaded_file",
             id: "evil",
-            fileName: "local-credential",
+            fileName: "server-id",
             mimeType: "image/png",
             size: 32,
-            path: path.join(daemon.paseoHome, "local-credential"),
+            path: path.join(daemon.paseoHome, "server-id"),
             role: "image",
           },
         ],

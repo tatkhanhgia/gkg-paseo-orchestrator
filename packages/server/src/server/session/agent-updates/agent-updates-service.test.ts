@@ -861,6 +861,7 @@ test.each(["query", "background"])(
         payload: {
           kind: "remove",
           agentId: "a",
+          reason: "filtered",
           ...(background ? { generation: "test-generation", seq: expect.any(Number) } : {}),
         },
       },
@@ -1041,7 +1042,7 @@ test("serializes emitStoredRecord behind an in-flight forwardLiveAgent via liveA
 
   expect(h.agentUpdates()).toEqual([
     { kind: "upsert", agent: livePayload, project: makeProject() },
-    { kind: "remove", agentId: "a" },
+    { kind: "remove", agentId: "a", reason: "archived" },
   ]);
 });
 
@@ -1111,7 +1112,7 @@ test("forwardStoredAgent resolves latest state inside liveAgentUpdateTails and e
   slowQueued.resolve(archivedPayload);
   await Promise.all([inFlight, staleForwardStored]);
 
-  expect(h.agentUpdates()).toEqual([{ kind: "remove", agentId: "a" }]);
+  expect(h.agentUpdates()).toEqual([{ kind: "remove", agentId: "a", reason: "archived" }]);
 });
 
 test("emitStoredRecord rejects caller without triggering an unhandledRejection on queue cleanup", async () => {
