@@ -2,10 +2,13 @@ import { describe, expect, test } from "vitest";
 import { PASEO_TOOL_MANIFEST } from "./paseo-tool-manifest.js";
 
 const EXPECTED_TOOL_IDS = [
+  "list_hosts",
   "create_workspace",
   "list_workspaces",
+  "inspect_workspace",
   "archive_workspace",
   "rename_workspace",
+  "update_workspace",
   "list_workspace_scripts",
   "start_workspace_script",
   "stop_workspace_script",
@@ -58,6 +61,8 @@ const EXPECTED_TOOL_IDS = [
   "update_schedule",
   "schedule_logs",
   "run_schedule_once",
+  "subscribe_change_request",
+  "unsubscribe_change_request",
   "list_providers",
   "list_models",
   "inspect_provider",
@@ -135,6 +140,6 @@ describe("Paseo tool manifest", () => {
     }
 
     expect(PASEO_TOOL_MANIFEST.filter((entry) => entry.browser)).toHaveLength(22);
-    expect(PASEO_TOOL_MANIFEST.filter((entry) => !entry.browser)).toHaveLength(59);
+    expect(PASEO_TOOL_MANIFEST.filter((entry) => !entry.browser)).toHaveLength(64);
   });
 });

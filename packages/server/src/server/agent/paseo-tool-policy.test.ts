@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { ProviderPaseoToolsPolicy } from "@getpaseo/protocol/provider-config";
 
 import { isPaseoToolEnabled, resolvePaseoToolPolicy } from "./paseo-tool-policy.js";
+import { applyRolePaseoToolPolicy } from "./role-binding.js";
 
 describe("Paseo tool policy", () => {
   test("defaults to all Paseo tools and resolves only the exact provider ID", () => {
@@ -40,5 +41,19 @@ describe("Paseo tool policy", () => {
     expect(isPaseoToolEnabled(policy, "create_agent")).toBe(false);
     expect(isPaseoToolEnabled(policy, "future_tool")).toBe(false);
     expect(isPaseoToolEnabled(policy, "speak")).toBe(true);
+  });
+
+  test.each([
+    "list_hosts",
+    "inspect_workspace",
+    "update_workspace",
+    "subscribe_change_request",
+    "unsubscribe_change_request",
+  ])("keeps %s away from role agents and lets users disable it", (tool) => {
+    for (const roleId of ["lead", "peer", "supervisor"] as const) {
+      const granted = applyRolePaseoToolPolicy(roleId, { allowedTools: [tool] });
+      expect(isPaseoToolEnabled(granted, tool)).toBe(false);
+    }
+    expect(isPaseoToolEnabled({ disabledTools: [tool] }, tool)).toBe(false);
   });
 });

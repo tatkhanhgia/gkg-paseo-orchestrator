@@ -9,6 +9,7 @@ export type PaseoToolManifestGroup =
   | "Agents"
   | "Terminals"
   | "Schedules"
+  | "Change requests"
   | "Providers"
   | "Rooms"
   | "Issues"
@@ -24,6 +25,12 @@ export interface PaseoToolManifestEntry {
 
 export const PASEO_TOOL_MANIFEST = [
   {
+    id: "list_hosts",
+    label: "List hosts",
+    description: "Discover this host and registered destination hosts for fleet tools.",
+    group: "Workspaces",
+  },
+  {
     id: "create_workspace",
     label: "Create workspace",
     description:
@@ -37,6 +44,12 @@ export const PASEO_TOOL_MANIFEST = [
     group: "Workspaces",
   },
   {
+    id: "inspect_workspace",
+    label: "Inspect workspace",
+    description: "Inspect one active workspace, including metadata, branches, labels, and status.",
+    group: "Workspaces",
+  },
+  {
     id: "archive_workspace",
     label: "Archive workspace",
     description: "Archive a workspace and everything it owns.",
@@ -47,6 +60,12 @@ export const PASEO_TOOL_MANIFEST = [
     label: "Rename workspace",
     description:
       "Rename a workspace by setting its user-visible title. Omit workspaceId to rename your current workspace.",
+    group: "Workspaces",
+  },
+  {
+    id: "update_workspace",
+    label: "Update workspace",
+    description: "Update a workspace title or structured metadata.",
     group: "Workspaces",
   },
   {
@@ -378,6 +397,18 @@ export const PASEO_TOOL_MANIFEST = [
     label: "Run schedule once",
     description: "Run a schedule immediately without changing its cron cadence.",
     group: "Schedules",
+  },
+  {
+    id: "subscribe_change_request",
+    label: "Watch change request",
+    description: "Watch a pull or merge request for checks, comments, reviews, and closure.",
+    group: "Change requests",
+  },
+  {
+    id: "unsubscribe_change_request",
+    label: "Stop watching change request",
+    description: "Stop your watch and discard its unsent updates.",
+    group: "Change requests",
   },
   {
     id: "list_providers",
