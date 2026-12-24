@@ -3987,6 +3987,7 @@ function buildCodexCustomProviderConfig(
     };
   } else if (runtimeSettings?.env?.OPENAI_API_KEY?.trim()) {
     providerConfig.env_key = "OPENAI_API_KEY";
+    providerConfig.requires_openai_auth = false;
   }
   // Namespace Paseo ids so they cannot override Codex's built-ins. A colon is
   // forbidden in Paseo ids, keeping these keys distinct from every legacy id

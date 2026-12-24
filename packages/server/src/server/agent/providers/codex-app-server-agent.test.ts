@@ -2103,7 +2103,8 @@ describe("Codex app-server provider", () => {
 
     const startCall = requests.find((req) => req.method === "thread/start");
     expect(startCall?.params).toMatchObject({
-      approvalPolicy: "on-request",
+      // Read-only never escalates: an approval prompt would be a way to grant a write.
+      approvalPolicy: "never",
       sandbox: "read-only",
       approvalsReviewer: "user",
     });
@@ -3964,44 +3965,54 @@ describe("Codex app-server provider", () => {
 
   test("defers runtime config during history load and applies it on the first interactive use", async () => {
     const threadRequests: Array<{ method: string; params: unknown }> = [];
-    const appServer = createFakeCodexAppServer({
-      "thread/loaded/list": () => ({ data: ["archived-thread-id"] }),
-      "thread/resume": (params) => {
-        threadRequests.push({ method: "thread/resume", params });
-        return { thread: { id: "archived-thread-id" } };
-      },
-      "thread/read": (params) => {
-        threadRequests.push({ method: "thread/read", params });
-        return { thread: { turns: [] } };
-      },
-    });
-    const provider = createProviderWithFakeAppServer(appServer);
+    // Each resume spawns its own app-server process; both answer the same archived thread.
+    const spawnArchivedThread = () =>
+      createFakeCodexAppServer({
+        "thread/loaded/list": () => ({ data: ["archived-thread-id"] }),
+        "thread/resume": (params) => {
+          threadRequests.push({ method: "thread/resume", params });
+          return { thread: { id: "archived-thread-id" } };
+        },
+        "thread/read": (params) => {
+          threadRequests.push({ method: "thread/read", params });
+          return { thread: { turns: [] } };
+        },
+      });
+    const historyServer = spawnArchivedThread();
+    const interactiveServer = spawnArchivedThread();
     const runtimeConfig = withRuntimePaseoMcpServer({
       config: createConfig(),
       mcpBaseUrl: "http://127.0.0.1:6767/mcp/agents",
       mcpAuthToken: "test-token",
     });
 
-    const session = await provider.resumeSession(
-      archivedThreadHandle(),
-      runtimeConfig,
-      {
-        agentId: "agent-1",
-        roleBinding: { roleId: "lead", instructions: "Bound Lead instructions" },
-      },
-      { purpose: "history" },
-    );
+    const resume = (purpose: "history" | "interactive") =>
+      createProviderWithFakeAppServer(
+        purpose === "history" ? historyServer : interactiveServer,
+      ).resumeSession(
+        archivedThreadHandle(),
+        runtimeConfig,
+        {
+          agentId: "agent-1",
+          roleBinding: { roleId: "lead", instructions: "Bound Lead instructions" },
+        },
+        { purpose },
+      );
+
+    const history = await resume("history");
 
     // Metadata is read first to detect paginated history; neither read resumes the thread.
-    const historyReads = [
+    expect(threadRequests).toEqual([
       { method: "thread/read", params: { threadId: "archived-thread-id", includeTurns: false } },
       { method: "thread/read", params: { threadId: "archived-thread-id", includeTurns: true } },
-    ];
-    expect(threadRequests).toEqual(historyReads);
+    ]);
+    await history.close();
+
+    // AgentManager replaces a history session with an interactive one before any turn.
+    const session = await resume("interactive");
     await session.startTurn("interactive after history read");
-    appServer.completeTurn();
-    expect(threadRequests).toEqual([
-      ...historyReads,
+    interactiveServer.completeTurn();
+    expect(threadRequests.filter((request) => request.method === "thread/resume")).toEqual([
       {
         method: "thread/resume",
         params: expect.objectContaining({
@@ -4014,7 +4025,8 @@ describe("Codex app-server provider", () => {
       },
     ]);
     await session.close();
-    appServer.assertNoErrors();
+    historyServer.assertNoErrors();
+    interactiveServer.assertNoErrors();
   });
 
   test("coalesces runtime config apply and retries for a replacement thread", async () => {
@@ -4979,6 +4991,7 @@ describe("Codex app-server provider", () => {
           name: "Custom Codex",
           base_url: "https://custom-relay.example.com/v1",
           env_key: "OPENAI_API_KEY",
+          requires_openai_auth: false,
           wire_api: "responses",
         },
         "codex-iisb": {
@@ -5023,22 +5036,25 @@ describe("Codex app-server provider", () => {
       OPENAI_BASE_URL: "https://custom-relay.example.com/v1",
       PASEO_PROVIDER_CREDENTIAL_FILE: "/private/credentials/codex-command-auth.json",
     });
+    const providerConfig = {
+      name: "Custom Codex",
+      base_url: "https://custom-relay.example.com/v1",
+      auth: {
+        command: process.execPath,
+        args: [
+          "-e",
+          expect.stringContaining("OPENAI_API_KEY"),
+          "/private/credentials/codex-command-auth.json",
+        ],
+      },
+      wire_api: "responses",
+    };
     expect(capturedThreadStartConfig(capturedRequests)).toEqual({
       model_provider: "paseo:codex-command-auth",
       model_providers: {
-        "paseo:codex-command-auth": {
-          name: "Custom Codex",
-          base_url: "https://custom-relay.example.com/v1",
-          auth: {
-            command: process.execPath,
-            args: [
-              "-e",
-              expect.stringContaining("OPENAI_API_KEY"),
-              "/private/credentials/codex-command-auth.json",
-            ],
-          },
-          wire_api: "responses",
-        },
+        "paseo:codex-command-auth": providerConfig,
+        // Threads saved under the unprefixed id resolve to the same credential command.
+        "codex-command-auth": providerConfig,
       },
     });
   });

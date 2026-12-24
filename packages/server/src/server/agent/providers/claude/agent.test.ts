@@ -718,7 +718,9 @@ describe("ClaudeAgentSession features", () => {
       operations.push("return");
     });
     const queryFactory = vi.fn(function createQuery() {
-      return { interrupt, close, return: returnQuery };
+      // The session reads a query's stream for its whole life; an idle one never settles.
+      const stream = { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) };
+      return { ...stream, interrupt, close, return: returnQuery };
     });
     return { operations, queryFactory };
   }
