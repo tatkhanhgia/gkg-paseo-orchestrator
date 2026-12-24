@@ -796,10 +796,12 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     void announceWithdrawn(message.recipientId, message.id, "withdrawn", message.source ?? null);
   }
 
-  /** A notification was written when it was queued; what it may say is decided again now. */
+  /** A daemon message was written when it was queued; what it may say is decided again now. */
   async function screen(message: Admitted): Promise<boolean> {
     const { source } = message;
-    if (source?.kind !== "agent-notification" || !dependencies.screenNotification) return true;
+    const screened =
+      source?.kind === "agent-notification" || source?.kind === "change-request-update";
+    if (!screened || !dependencies.screenNotification) return true;
     const text = await dependencies.screenNotification({
       recipientId: message.recipientId,
       messageId: message.id,
@@ -967,6 +969,11 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     // Transient timeouts, non-fatal RPC failures, and rejected turn starts stay queued
     // and hold until the next user prompt instead of dropping batches.
     await handBack(recipientId, messages);
+    // The recipient may have lost its authority since the screen. It gets no further prompt to
+    // release a hold, so what may no longer reach it leaves now.
+    for (const message of [...(inboxes.get(recipientId)?.messages ?? [])].filter(isQueued)) {
+      await screen(message).catch((screenError) => report(screenError, recipientId, [message.id]));
+    }
     const inbox = inboxes.get(recipientId);
     if (inbox) hold(recipientId, inbox);
     report(error, recipientId, request.messageIds);

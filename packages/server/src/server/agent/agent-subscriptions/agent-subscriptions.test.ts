@@ -1384,6 +1384,30 @@ describe("AgentSubscriptions role filters", () => {
     return { delivery, prompts };
   }
 
+  test.each([
+    { relation: "its own child", parent: "a", heard: null },
+    { relation: "not its child", parent: "b", heard: "news" },
+  ])(
+    "a recipient without a role, watching a released agent that is $relation, hears $heard",
+    async ({ parent, heard }) => {
+      const world = createRoleWorld();
+      const released = { status: "predecessor_released", currentWriteOwnerAgentId: "successor" };
+      world.records.set(
+        "old",
+        agentRecord("old", { parent, fields: { leadHandoffs: [released] } }),
+      );
+
+      const text = await world.bellPolicy.screen({
+        recipientId: "a",
+        messageId: "news",
+        source: { kind: "agent-notification", agentId: "old", event: "finished" },
+        text: "news",
+      });
+
+      expect(text).toBe(heard);
+    },
+  );
+
   test.each<{ change: string; apply(world: ReturnType<typeof createRoleWorld>): void }>([
     {
       change: "the recipient released its write lease",

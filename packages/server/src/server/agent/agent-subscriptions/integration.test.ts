@@ -21,6 +21,7 @@ import type {
   AgentStreamEvent,
 } from "../agent-sdk-types.js";
 import { AgentStorage } from "../agent-storage.js";
+import { createBellPolicy } from "../bell-policy.js";
 import { createAgentCommand } from "../create-agent/create.js";
 import { sendPreparedPromptToAgent, waitForQueuedRunStart } from "../agent-prompt.js";
 import { createAgentSubscriptions } from "./index.js";
@@ -209,6 +210,11 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
         turn: TurnRecord,
         session: ControllableSession,
       ) => string | null;
+      /** Wires the fork's recipient filter into delivery, as bootstrap does. */
+      bellFilters?: {
+        onError(error: unknown): void;
+        afterScreen?(recipientId: string): Promise<void>;
+      };
     } = {},
   ) {
     const logger = createTestLogger();
@@ -274,8 +280,22 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
       logger,
     });
 
+    const bellPolicy = createBellPolicy({
+      agentStorage: storage,
+      resolveCouncilSeatProjection: async () => ({ status: "not_council" }),
+      serverId: "origin",
+      logger,
+    });
+    const { bellFilters } = options;
     const delivery = createAgentMessageDelivery({
       store: createSqliteAgentMessageQueueStore(database),
+      screenNotification:
+        bellFilters &&
+        (async (input) => {
+          const text = await bellPolicy.screen(input);
+          await bellFilters.afterScreen?.(input.recipientId);
+          return text;
+        }),
       paseoHome: home,
       schedule,
       isRunning: (agentId) => manager.hasInFlightRun(agentId),
@@ -310,7 +330,8 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
         return result.disposition;
       },
       onError: (error) => {
-        throw error;
+        if (!bellFilters) throw error;
+        bellFilters.onError(error);
       },
     });
 
@@ -1030,6 +1051,66 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
     } finally {
       resumed.resolve();
       await second.close();
+    }
+  });
+
+  const released = {
+    leadHandoffs: [{ status: "predecessor_released", currentWriteOwnerAgentId: "successor" }],
+  };
+  const expired = {
+    roleBinding: { roleId: "lead", assignment: { expiresAt: "2000-01-01T00:00:00.000Z" } },
+  };
+  const update = { kind: "change-request-update", url: "https://github.com/o/r/pull/1" } as const;
+  const notice = { kind: "agent-notification", agentId: "child", event: "finished" } as const;
+
+  test.each([
+    { name: "an update for a released lead", source: update, lost: released, errors: [] },
+    { name: "an update for an expired lead", source: update, lost: expired, errors: [] },
+    {
+      name: "a finish notice whose recipient expires as its turn opens",
+      source: notice,
+      lost: expired,
+      afterScreen: true,
+      errors: [expect.stringContaining("assignment_contract_expired")],
+    },
+  ])("drops $name without running the provider or holding it", async (row) => {
+    const home = await mkdtemp(join(tmpdir(), "agent-subscriptions-filters-"));
+    homes.push(home);
+    const errors: string[] = [];
+    let recipientId = "";
+    const lose = async () => {
+      const record = await daemon.storage.get(recipientId);
+      await daemon.storage.upsert({ ...record!, ...(row.lost as Partial<typeof record>) });
+    };
+    const daemon = await openIntegratedDaemon(home, {
+      bellFilters: {
+        onError: (error) => errors.push(String(error)),
+        ...(row.afterScreen ? { afterScreen: lose } : {}),
+      },
+    });
+    try {
+      const lead = await daemon.createAgent("Lead");
+      recipientId = lead.id;
+      if (!row.afterScreen) await lose();
+
+      await daemon.delivery.enqueue({
+        recipientId,
+        messageId: "news",
+        text: "news",
+        source: row.source,
+        activeTurnBehavior: "queue",
+        unarchive: false,
+      });
+      await until(
+        () => daemon.delivery.pendingMessageIds(recipientId).length === 0 || errors.length > 0,
+      );
+      await daemon.delivery.close();
+
+      expect(errors).toEqual(row.errors);
+      expect((await daemon.delivery.list(recipientId)).items).toEqual([]);
+      expect(lead.session.turns).toEqual([]);
+    } finally {
+      await daemon.close();
     }
   });
 });

@@ -7,6 +7,8 @@ import {
 import pino from "pino";
 import { afterEach, expect, test, vi } from "vitest";
 import { createChangeRequestWatches } from "./index.js";
+import type { StoredAgentRecord } from "../agent-storage.js";
+import { createBellPolicy, type ScreenNotification } from "../bell-policy.js";
 import { AgentBackgroundWorkStore } from "../background-work/index.js";
 import {
   createAgentMessageDelivery,
@@ -49,6 +51,7 @@ function createHarness(
     resolveFails = false,
     extraSources = {} as Record<string, ChangeRequestSource>,
     messageStore = createMemoryAgentMessageQueueStore(),
+    screenNotification = undefined as ScreenNotification | undefined,
   } = {},
 ) {
   const observations = new Map<string, Parameters<ChangeRequestSource["observe"]>[1]>();
@@ -127,6 +130,7 @@ function createHarness(
     paseoHome: home,
     logger: pino({ enabled: false }),
     isActive,
+    screenNotification,
     messages: () => messages,
     receipts: () => receipts,
     backgroundWork,
@@ -851,6 +855,37 @@ test("does not deliver withdrawn or archived pending digests after a crash", asy
     expect(h.turns).toEqual([
       { recipientId: "active", prompt: expect.stringContaining("Change request merged.") },
     ]);
+  } finally {
+    await h.close();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("queues an update only for watchers that may still be given one", async () => {
+  vi.useFakeTimers();
+  const home = await createTestHome();
+  const successor = { status: "predecessor_released", currentWriteOwnerAgentId: "successor" };
+  const expiring = (expiresAt: string) => ({ roleBinding: { assignment: { expiresAt } } });
+  const lost: Record<string, object> = {
+    released: { leadHandoffs: [successor] },
+    expired: expiring("2000-01-01T00:00:00.000Z"),
+    unreadable: expiring("not a date"),
+    archived: { archivedAt: "2026-12-25T00:00:00.000Z" },
+    live: {},
+  };
+  const policy = createBellPolicy({
+    agentStorage: { get: async (id) => ({ id, ...lost[id] }) as unknown as StoredAgentRecord },
+    resolveCouncilSeatProjection: async () => ({ status: "not_council" }),
+    serverId: "srv_local",
+    logger: pino({ enabled: false }),
+  });
+  const h = createHarness(home, { screenNotification: policy.screen });
+  try {
+    await h.watches.start();
+    for (const id of Object.keys(lost)) await h.watches.subscribe(id, url);
+    await h.observations.get(url)!.snapshot({ ...initial, state: "merged" });
+    await vi.advanceTimersByTimeAsync(32_000);
+    expect(h.turns.map((turn) => turn.recipientId)).toEqual(["live"]);
   } finally {
     await h.close();
     await rm(home, { recursive: true, force: true });

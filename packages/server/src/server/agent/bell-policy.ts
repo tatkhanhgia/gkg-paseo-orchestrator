@@ -13,15 +13,21 @@ import { hasReleasedAgentWriteLease } from "./lead-handoffs.js";
 
 type NotificationSource = Extract<AgentPromptSource, { kind: "agent-notification" }>;
 
+/** The messages the daemon writes on its own, which a recipient may lose the right to hear. */
+type ScreenedSource = Extract<
+  AgentPromptSource,
+  { kind: "agent-notification" | "change-request-update" }
+>;
+
 /**
- * The fork's say over one agent notification, asked again at delivery because a recipient's
- * authority can change while the message waits. Null refuses the notification for good; a throw
- * is a transient failure and the message is retried.
+ * The fork's say over one daemon message, asked at enqueue and again at delivery because a
+ * recipient's authority can change while the message waits. Null refuses the message for good; a
+ * throw is a transient failure and the message is retried.
  */
 export type ScreenNotification = (input: {
   recipientId: string;
   messageId: string;
-  source: NotificationSource;
+  source: ScreenedSource;
   text: string;
 }) => Promise<string | null>;
 
@@ -118,16 +124,15 @@ export function createBellPolicy(dependencies: {
 
     async screen({ recipientId, messageId, source, text }) {
       function refuse(reason: string): null {
-        logger.warn(
-          { recipientId, messageId, targetAgentId: source.agentId, reason },
-          "Dropping agent notification",
-        );
+        logger.warn({ recipientId, messageId, source, reason }, "Dropping daemon message");
         return null;
       }
 
       const recipient = await agentStorage.get(recipientId);
       const refusal = recipientRefusal(recipient);
       if (refusal) return refuse(refusal);
+      // A change request update reports on no agent, so only its recipient can refuse it.
+      if (source.kind === "change-request-update") return text;
       // A receipt for the recipient's own undelivered message says nothing about a child's work.
       if (messageId.startsWith("undelivered:")) return text;
 
@@ -139,6 +144,12 @@ export function createBellPolicy(dependencies: {
         if (!target && source.event !== "closed") return refuse("target-unavailable");
         const childReason = target ? childRefusal(target, recipientId, serverId) : null;
         if (childReason) return refuse(childReason);
+      } else if (local) {
+        // Without a role it may watch any agent, but a child of its own that released its write
+        // lease is as silent to it as to a role-bound parent.
+        const target = await agentStorage.get(source.agentId);
+        const childReason = target ? childRefusal(target, recipientId, serverId) : null;
+        if (childReason === "child-write-lease-released") return refuse(childReason);
       }
       // Closing notices are a status line without the agent's words or requests.
       if (source.event === "closed") return text;

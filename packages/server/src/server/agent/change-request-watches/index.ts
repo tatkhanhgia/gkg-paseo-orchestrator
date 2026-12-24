@@ -10,6 +10,7 @@ import {
   type ChangeRequestSnapshot,
 } from "../../../services/change-request-source.js";
 import type { AgentMessageDelivery } from "../agent-messages/index.js";
+import type { ScreenNotification } from "../bell-policy.js";
 import type {
   DaemonBackgroundWorkInput,
   DaemonBackgroundWorkKey,
@@ -69,6 +70,8 @@ interface Dependencies {
   paseoHome: string;
   logger: Logger;
   isActive(agentId: string): Promise<boolean>;
+  /** Refuses a recipient that may no longer be given an update. */
+  screenNotification?: ScreenNotification;
   messages(): AgentMessageDelivery;
   receipts?(): Pick<MessageReceipts, "accept">;
   backgroundWork: {
@@ -325,17 +328,20 @@ export function createChangeRequestWatches(deps: Dependencies) {
       const text = formatDigestText({ url, events });
       const request = { kind: "change-request-update", url, text };
       const fingerprint = fingerprintRequest(request);
+      const source = { kind: "change-request-update", url } as const;
       const admit = async () => {
         await deps.messages().enqueue({
           recipientId,
           messageId,
           fingerprint,
-          source: { kind: "change-request-update", url },
+          source,
           text,
           unarchive: false,
         });
       };
       try {
+        const screened = await deps.screenNotification?.({ recipientId, messageId, source, text });
+        if (screened === null) continue;
         if (checkReceipts && deps.receipts) {
           await deps.receipts().accept({ agentId: recipientId, messageId, request, admit });
         } else {
