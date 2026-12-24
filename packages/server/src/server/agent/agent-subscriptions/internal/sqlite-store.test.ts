@@ -223,4 +223,20 @@ describe("SQLite agent subscription store", () => {
     });
     expect(secondRun).toBe(0);
   });
+
+  test("leaves a legacy file it cannot parse in place and carries nothing over", async () => {
+    const { dir, store, logger } = await openStore();
+    const legacyPath = join(dir, "finish-subscriptions.json");
+    await writeFile(legacyPath, "[{ truncated", "utf8");
+
+    const run = migrateLegacyFinishSubscriptions({
+      paseoHome: dir,
+      serverId: "srv_local",
+      store,
+      logger,
+    });
+
+    await expect(run).resolves.toBe(0);
+    await expect(readFile(legacyPath, "utf8")).resolves.toBe("[{ truncated");
+  });
 });

@@ -1025,11 +1025,15 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
     await first.close();
 
     const resumed = deferred<void>();
+    const heardFromB: string[] = [];
     const second = await openIntegratedDaemon(home, {
       canSteer: false,
       waitForResume: () => resumed.promise,
       onTurnStart: (_agentId, turn) => {
         const parsed = parseAgentMessages(turn.prompt);
+        for (const { source, id } of parsed ?? []) {
+          if (source?.kind === "agent-notification" && source.agentId === b.id) heardFromB.push(id);
+        }
         if (parsed?.every((m) => m.source?.kind === "agent-notification")) {
           return "Ack after restart";
         }
@@ -1046,8 +1050,12 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
       await until(
         () =>
           second.manager.getAgentWaitingOn(a.id) === 0 &&
-          second.manager.getAgentWaitingOn(b.id) === 0,
+          second.manager.getAgentWaitingOn(b.id) === 0 &&
+          heardFromB.length > 0,
       );
+      // The daemon stopped before recording the notice as handed over; the queue still had it.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(heardFromB).toHaveLength(1);
     } finally {
       resumed.resolve();
       await second.close();

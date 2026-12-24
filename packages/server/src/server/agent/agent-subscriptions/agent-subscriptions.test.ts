@@ -1145,7 +1145,7 @@ describe("AgentSubscriptions durable lifecycle", () => {
   });
 });
 
-describe("AgentSubscriptions role filters", () => {
+describe("AgentSubscriptions fork bell contracts", () => {
   const closers: Array<{ close(): Promise<void> }> = [];
   const answer = "CHILD-ANSWER";
 
@@ -1204,17 +1204,141 @@ describe("AgentSubscriptions role filters", () => {
     return subs;
   }
 
-  function finishChild(h: ReturnType<typeof createHarness>) {
+  function finishChild(
+    h: ReturnType<typeof createHarness>,
+    turnId = "turn-1",
+    lastMessage = answer,
+  ) {
     h.setRootWork("child", false);
     h.streamFor("parent", "child").push({
       kind: "outcome",
       status: "idle",
       final: makeChildSnapshot("child", "parent"),
+      lastMessage,
+      error: null,
+      turnId,
+    });
+  }
+
+  /** A policy whose screening waits, to catch a notice between detection and the queue. */
+  function gatedPolicy() {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const bellPolicy: BellPolicy = {
+      assertMaySubscribe: async () => ({ parentBound: false }),
+      screen: async ({ text }) => gate.then(() => text),
+    };
+    return { bellPolicy, release };
+  }
+
+  test("an archived recipient is neither told nor left subscribed", async () => {
+    const h = createHarness();
+    await watchChild(h);
+    h.activeCallers.delete("parent");
+
+    finishChild(h);
+
+    await vi.waitFor(async () => expect(await h.store.list()).toEqual([]));
+    expect(h.delivered).toEqual([]);
+  });
+
+  test("a child that errors while held for more work is reported at once", async () => {
+    const h = createHarness();
+    await watchChild(h);
+
+    h.streamFor("parent", "child").push({
+      kind: "outcome",
+      status: "error",
+      final: makeChildSnapshot("child", "parent", { status: "error" }),
+      lastMessage: null,
+      error: "provider exploded",
+      turnId: "turn-1",
+    });
+
+    await vi.waitFor(() => expect(h.delivered[0]?.text).toContain("provider exploded"));
+  });
+
+  test("a watch holding for more work across a restart reports the finish once", async () => {
+    const h = createHarness();
+    const first = await watchChild(h);
+    const turnEnded = {
+      kind: "outcome" as const,
+      status: "idle" as const,
+      final: makeChildSnapshot("child", "parent"),
       lastMessage: answer,
       error: null,
       turnId: "turn-1",
-    });
-  }
+    };
+    h.setRootWork("child", true);
+    h.streamFor("parent", "child").push(turnEnded);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await first.close();
+
+    const second = h.makeSubscriptions();
+    closers.push(second);
+    await second.start();
+    await vi.waitFor(() => expect(h.openAttempts.get("parent->child@")).toBe(2));
+    h.streamFor("parent", "child").push({ ...turnEnded, fromInitial: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.delivered).toEqual([]);
+
+    h.setRootWork("child", false);
+    h.streamFor("parent", "child").push({ ...turnEnded, fromInitial: true });
+    await vi.waitFor(() => expect(h.delivered).toHaveLength(1));
+    expect(h.delivered[0]?.text).toContain(answer);
+    h.streamFor("parent", "child").push({ ...turnEnded, fromInitial: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.delivered).toHaveLength(1);
+  });
+
+  test("a failed write of what was notified does not send the notice again", async () => {
+    const h = createHarness();
+    await watchChild(h);
+    vi.spyOn(h.store, "updateLastNotifiedTurnId").mockRejectedValueOnce(new Error("disk full"));
+
+    // The watch retries the step whose write failed.
+    finishChild(h);
+    finishChild(h, "turn-2", "SECOND");
+
+    await vi.waitFor(() => expect(h.delivered.at(-1)?.text).toContain("SECOND"));
+    expect(h.delivered).toHaveLength(2);
+  });
+
+  test("a watch cancelled while its notice is in flight stays silent and can be made again", async () => {
+    const { bellPolicy, release } = gatedPolicy();
+    const h = createHarness({ bellPolicy });
+    const subs = await watchChild(h);
+    finishChild(h);
+    await vi.waitFor(() => expect(subs.awaitedCount("parent")).toBe(1));
+
+    await subs.unsubscribe({ subscriberAgentId: "parent", targetAgentId: "child" });
+    release();
+    await subs.subscribe({ subscriberAgentId: "parent", targetAgentId: "child" });
+    await vi.waitFor(() => expect(h.openAttempts.get("parent->child@")).toBe(2));
+    finishChild(h, "turn-2", "SECOND");
+
+    await vi.waitFor(() => expect(h.delivered.at(-1)?.text).toContain("SECOND"));
+    expect(h.delivered).toHaveLength(1);
+  });
+
+  test("a caller stays protected from startup until its notice is handed over", async () => {
+    const { bellPolicy, release } = gatedPolicy();
+    const h = createHarness({ bellPolicy });
+    const subs = h.makeSubscriptions();
+    closers.push(subs);
+    expect(subs.hasPendingForCaller("parent")).toBe(true);
+    await subs.start();
+    await subs.subscribe({ subscriberAgentId: "parent", targetAgentId: "child" });
+    expect(subs.hasPendingForCaller("parent")).toBe(false);
+    await vi.waitFor(() => h.streamFor("parent", "child"));
+
+    finishChild(h);
+    await vi.waitFor(() => expect(subs.hasPendingForCaller("parent")).toBe(true));
+    release();
+
+    await vi.waitFor(() => expect(subs.hasPendingForCaller("parent")).toBe(false));
+    expect(h.delivered).toHaveLength(1);
+  });
 
   test("carries a parent's watch on its own child over from the old bell, once", async () => {
     const world = createRoleWorld();
