@@ -1445,7 +1445,7 @@ test("GitHub Actions are pinned to full commit SHAs", () => {
 });
 
 test("npm release uses pinned actions and OIDC without credentials or cache", () => {
-  const workflow = readFileSync(new URL(".github/workflows/npm-release.yml", repoRoot), "utf8");
+  const workflow = readFileSync(workflowUrl("npm-release.yml"), "utf8");
   assert.match(workflow, /tags:\s*\n\s*- ["']v\*["']/);
   assert.match(workflow, /contents: read/);
   assert.match(workflow, /id-token: write/);
@@ -1536,7 +1536,7 @@ test("android release jobs check out the explicit tag ref and verify it before r
 });
 
 test("npm publication serializes releases and runs checksum tests in CI", () => {
-  const workflow = readFileSync(new URL(".github/workflows/npm-release.yml", repoRoot), "utf8");
+  const workflow = readFileSync(workflowUrl("npm-release.yml"), "utf8");
   assert.match(workflow, /concurrency:\s*\n\s*group: npm-release\s*\n\s*queue: max/);
   const ci = readFileSync(ciWorkflowPath, "utf8");
   assert.match(ci, /Validate CI contracts\n\s*run:.*scripts\/release-checksums\.test\.mjs/);
@@ -1568,7 +1568,7 @@ test("desktop attestation runs after release asset upload", () => {
 });
 
 test("npm release offers a main-only canary with trusted publishing", () => {
-  const workflow = readFileSync(new URL(".github/workflows/npm-release.yml", repoRoot), "utf8");
+  const workflow = readFileSync(workflowUrl("npm-release.yml"), "utf8");
   assert.match(workflow, /workflow_dispatch:/);
   assert.match(
     workflow,

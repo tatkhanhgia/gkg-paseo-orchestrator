@@ -15,7 +15,7 @@ infrastructure this fork does not configure yet:
 | `downstream-macos-release.yml` | macOS release artifact publishing        |
 | `docker.yml`                   | GHCR image publish on `main`             |
 | `nix.yml`                      | Nix/Cachix build farm                    |
-| `nix-update-hash.yml`          | Paseo bot app credentials                |
+| `npm-release.yml`              | npm trusted publishing for `@getpaseo`   |
 | `nightly.yml`                  | Nightly publishing of the parked lanes   |
 | `release-notes-sync.yml`       | Upstream release note automation         |
 

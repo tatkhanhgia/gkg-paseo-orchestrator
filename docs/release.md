@@ -266,6 +266,8 @@ Rules that apply to both steps:
 
 ## npm Trusted Publishing setup
 
+This fork parks `npm-release.yml` in `.github/workflows-disabled/`, so no tag here publishes to npm. The npm steps in this document apply only where that workflow is active.
+
 Before the first release using this workflow, configure each of `@getpaseo/highlight`, `@getpaseo/relay`, `@getpaseo/protocol`, `@getpaseo/client`, `@getpaseo/plugin`, `@getpaseo/server`, and `@getpaseo/cli` on npmjs.com:
 
 1. Add a GitHub Actions trusted publisher with organization `getpaseo`, repository `paseo`, and workflow filename `npm-release.yml`.
@@ -366,7 +368,7 @@ An explicit user instruction can select another base.
    the tag release workflows run.
 7. After `npm run release:push` finishes, merge the green [reconcile `main`](#reconcile-main) PR and create the release heartbeat. Watch `NPM Release` alongside the other release workflows.
 
-When a release starts from an older tag, check for the npm workflow before pushing the release tag:
+Where npm publishing is [active](#npm-trusted-publishing-setup) and a release starts from an older tag, check for the npm workflow before pushing the release tag:
 
 ```bash
 git cat-file -e HEAD:.github/workflows/npm-release.yml
