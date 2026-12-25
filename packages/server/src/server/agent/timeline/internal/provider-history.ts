@@ -36,11 +36,6 @@ export function planProviderHistory(input: {
       : input.prompts;
   const owned = ownedPrompts(segmentRows, segmentPrompts);
   const provider = providerPrompts(input.provider);
-  // A history converted from the file store can hold replies and no prompt, so nothing says where
-  // the provider's turns continue it; appending would show the conversation twice.
-  if (segmentRows.length > 0 && segmentPrompts.length === 0 && provider.length > 0) {
-    return { kind: "diverged", reason: "The history has no prompt to continue from" };
-  }
   if ([...owned.prompts, ...provider].some((prompt) => prompt.id === undefined)) {
     return { kind: "diverged", reason: "A prompt has no provider id" };
   }

@@ -1824,16 +1824,21 @@ describe.each(TIMELINE_CONTRACT_BACKENDS)("provider history over a $name backend
     expect(texts(await timeline.readRows(scope))).toEqual(["a", "A", "refused"]);
   });
 
-  it("leaves a history with no prompt alone instead of appending all of the provider's", async () => {
+  it("appends a person's turn to a history that has no prompt yet, once", async () => {
+    // A turn another agent started has no person's prompt, in Paseo's history or the provider's.
     const { timeline } = await owned([reply("A")]);
-
-    const result = await timeline.reconcileProviderHistory(scope, [prompt("a"), reply("A")]);
-
-    expect(result).toEqual({
-      kind: "diverged",
-      reason: "The history has no prompt to continue from",
+    expect(await timeline.reconcileProviderHistory(scope, [reply("A")])).toEqual({
+      kind: "unchanged",
     });
-    expect(texts(await timeline.readRows(scope))).toEqual(["A"]);
+
+    const continued = [reply("A"), prompt("b"), reply("B")];
+    expect(await timeline.reconcileProviderHistory(scope, continued)).toMatchObject({
+      kind: "appended",
+    });
+    expect(await timeline.reconcileProviderHistory(scope, continued)).toEqual({
+      kind: "unchanged",
+    });
+    expect(texts(await timeline.readRows(scope))).toEqual(["A", "b", "B"]);
   });
 
   it("keeps a rewound turn retired while appending what the provider added after it", async () => {
