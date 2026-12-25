@@ -984,7 +984,6 @@ function registerAgentCheckpointTool(input: {
   registerTool: CheckpointToolRegistrar;
 }): void {
   const callerAgentId = input.callerAgentId;
-  if (!callerAgentId) return;
   input.registerTool(
     "get_agent_checkpoint",
     {
@@ -997,6 +996,9 @@ function registerAgentCheckpointTool(input: {
       },
     },
     async ({ agentId, report }, context) => {
+      if (!callerAgentId) {
+        throw new PaseoToolInputError("get_agent_checkpoint requires an agent-scoped session");
+      }
       if (report) {
         const reportRequest = EpisodeReportRequestSchema.parse(report);
         const result = await buildProductionAgentEpisodeReport({

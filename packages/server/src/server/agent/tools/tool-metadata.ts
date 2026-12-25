@@ -121,7 +121,7 @@ export const BUILTIN_TOOL_METADATA = {
   },
 
   // Role coordination (fork): rooms, councils, handoffs, signals, checkpoints, Beads, notebook
-  get_agent_checkpoint: { group: "orchestration", scope: "both", permission: "workspace.read" },
+  get_agent_checkpoint: { group: "orchestration", scope: "agent", permission: "workspace.read" },
   read_room: { group: "orchestration", scope: "both", permission: "workspace.read" },
   beads_status: { group: "orchestration", scope: "both", permission: "workspace.read" },
   beads_ready: { group: "orchestration", scope: "both", permission: "workspace.read" },
