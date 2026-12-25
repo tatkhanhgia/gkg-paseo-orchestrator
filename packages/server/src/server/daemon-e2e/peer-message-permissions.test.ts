@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import type { FormInfo } from "@opencode/client";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { OpenCodeBridge } from "../agent/providers/opencode/bridge.js";
@@ -10,6 +10,17 @@ import { V2Harness } from "../agent/providers/opencode/test-utils/v2-harness.js"
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
+
+// The fork disables OpenCode, but its V2 harness is the provider that can hold a question open.
+vi.mock("@getpaseo/protocol/provider-config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@getpaseo/protocol/provider-config")>();
+  return {
+    ...actual,
+    isPaseoSupportedProvider: (
+      ...args: Parameters<typeof actual.isPaseoSupportedProvider>
+    ): boolean => args[0] === "opencode" || actual.isPaseoSupportedProvider(...args),
+  };
+});
 
 async function createQuestionHarness() {
   const artifacts = path.resolve(".artifacts");
@@ -52,6 +63,7 @@ async function createQuestionHarness() {
   });
   const daemon = await createTestPaseoDaemon({
     agentClients: { ...createTestAgentClients(), opencode: provider },
+    providerOverrides: { opencode: { enabled: true } },
     paseoHomeRoot: path.join(root, "daemon"),
     workDir: path.join(root, "static"),
     cleanup: false,

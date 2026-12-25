@@ -27,6 +27,17 @@ import { createPaseoToolCatalog } from "./tools/paseo-tools.js";
 import { createTestProjectConfigStore } from "../../test-utils/project-config-store.js";
 import { PaseoToolInputError } from "./tools/types.js";
 
+// The fork disables OpenCode; these cases still cover its mode tiers and unattended options.
+vi.mock("@getpaseo/protocol/provider-config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@getpaseo/protocol/provider-config")>();
+  return {
+    ...actual,
+    isPaseoSupportedProvider: (
+      ...args: Parameters<typeof actual.isPaseoSupportedProvider>
+    ): boolean => args[0] === "opencode" || actual.isPaseoSupportedProvider(...args),
+  };
+});
+
 const CAPS: AgentCapabilityFlags = {
   supportsStreaming: false,
   supportsSessionPersistence: false,
@@ -222,8 +233,8 @@ async function createHarness(
   const agentManager = new AgentManager({ clients, registry: agentStorage, logger });
   const realSnapshots = new ProviderSnapshotManager({
     logger,
-    // The fork ships Pi off; the #12441 case needs it launchable.
-    providerOverrides: { pi: { enabled: true } },
+    // The fork ships Pi and OpenCode off; these cases need them launchable.
+    providerOverrides: { pi: { enabled: true }, opencode: { enabled: true } },
     extraClients: {
       claude: clients.claude,
       codex: clients.codex,

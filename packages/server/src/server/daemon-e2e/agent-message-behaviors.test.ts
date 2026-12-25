@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { createPaseoApi } from "@getpaseo/client";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { OpenCodeBridge } from "../agent/providers/opencode/bridge.js";
@@ -11,6 +11,17 @@ import { V2Harness } from "../agent/providers/opencode/test-utils/v2-harness.js"
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
+
+// The fork disables OpenCode, but its V2 harness is the provider whose turns these tests can steer.
+vi.mock("@getpaseo/protocol/provider-config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@getpaseo/protocol/provider-config")>();
+  return {
+    ...actual,
+    isPaseoSupportedProvider: (
+      ...args: Parameters<typeof actual.isPaseoSupportedProvider>
+    ): boolean => args[0] === "opencode" || actual.isPaseoSupportedProvider(...args),
+  };
+});
 
 /** A recipient whose first turn keeps running until the test ends it. Its provider can steer. */
 async function createWorkingRecipient(options: { olderClient?: boolean } = {}) {
@@ -44,6 +55,7 @@ async function createWorkingRecipient(options: { olderClient?: boolean } = {}) {
         bridge,
       }),
     },
+    providerOverrides: { opencode: { enabled: true } },
     paseoHomeRoot: path.join(root, "daemon"),
     workDir: path.join(root, "static"),
     cleanup: false,
@@ -451,6 +463,7 @@ test("agent steer falls back to queue on a non-steering provider without interru
       ...createTestAgentClients(),
       opencode: opencodeClient,
     },
+    providerOverrides: { opencode: { enabled: true } },
     paseoHomeRoot: path.join(root, "daemon"),
     workDir: path.join(root, "static"),
     cleanup: false,
