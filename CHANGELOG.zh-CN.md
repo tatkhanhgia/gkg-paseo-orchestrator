@@ -1,5 +1,92 @@
 # Changelog
 
+## 0.22.4-paseo.1 - 2026-12-25
+
+### 合并
+
+- 将上游 v0.22.4 合并到下游 `0.21.0-paseo.1`；上游发布说明见下方对应条目以及
+  [Paseo 0.22.4](https://github.com/getpaseo/paseo/releases/tag/v0.22.4)。
+- `notifyOnFinish` 完成通知由上游的持久订阅（`subscribe`、`subscribe_agent`）取代；相关工具会拒绝旧参数，
+  并说明替代方式。
+- 上游重新设计的侧边栏保留了 Topology、Portfolios、Rooms、Councils 以及项目的 "Open issues" 入口。
+- 插件 Provider `mistral-vibe` 与其他尚未经 Foundation 评估的 Provider 一并禁用。
+- 上游新增的 `nightly.yml` 与其他发布流程一起停放在 `.github/workflows-disabled/`。
+
+## 0.8.0-paseo.1 - 2026-09-21
+
+### 合并
+
+- 将上游 v0.8.0 合并到下游 `0.7.2-paseo.65`；上游发布说明见
+  [Paseo 0.8.0](https://github.com/getpaseo/paseo/releases/tag/v0.8.0)。
+- 保留 SLP 的角色绑定、任务分配封装和 Paseo 工具策略；工具策略由 Foundation 的 `allowedTools`
+  与上游新增的 `disabledTools` 合并而成。
+- New workspace 中新的后台 Agent 创建流程现在会携带角色，并与标签页流程一样检查启动回执。
+- 将 Topology、Portfolios、Rooms 和 Councils 移入上游可自定义的侧边栏注册表。
+- `paseo hub init` 仍以 `HUB_FOUNDATION_ADMISSION_REQUIRED` 拒绝执行；Hub 文档将 v0.8 触发器描述为适配参考。
+
+## 0.7.2-paseo.63 - 2026-09-08
+
+### 合并
+
+- 保留已合并的上游 v0.7.2，以及本地分支截至 `0.7.0-paseo.62` 的 Maestro/SLP、Project Harness 和体验修复。
+- 同步新的下游版本；v0.7.2 分支上的 `.57` 是尚未提交的版本准备，不是需要保留的发布版本。
+- 保留用于恢复 Agent 的旧 generation、防止已固定策略改变行为的保护，以及通知和协调方面的修复。
+- 从日常 CI 中移除四个 Playwright 任务和两个桌面端任务；这些界面改为在本地验证。
+- 支持仅含 macOS ARM64 的清单，用于本地构建和冒烟测试 WebUI + CLI 发布包；不发布新的 Windows、Linux 或
+  macOS Intel 产物。
+
+## 0.7.0-paseo.59 - 2026-09-08
+
+- 传输与准入修复已由 Lead 在源码和测试层面接受；安装与运行时的资格验证以及激活仍由 Caller 执行。
+
+### 修复
+
+- 修复公开的 Project Harness WebSocket 响应，使布尔值 payload.ok 通过生成的校验器，并为 inspect、preview、
+  apply、update 和 notebook.release 保留关联信息。详细证据：
+  [handoff transport izq](docs/research/2026-09-08-project-harness-native-transport-handoff.md)。
+- 允许禁止写入的 Claude 在路径和摘要通过准入校验后读取精确固定的 harness 资源；其他路径、写入操作和过期资源
+  仍会被拒绝。证据：[handoff resource Claude](docs/research/2026-09-08-slp-mandatory-resource-read-handoff.md)。
+
+### 资格验证限制
+
+- 原生 .59 的 Claude Read 实测以及安装与运行时资格验证仍待 Caller 完成。
+- 已缓存的 .58 WebUI 客户端需要在激活后重新加载或打开新标签页才能载入新的校验器；仅更新 daemon 不会改变已加载的
+  客户端。
+- 没有对 .57 的回滚与恢复做资格验证；备份归档已由 Caller 授权并按回执持久保存，降级到 .57 仍为 BLOCKED。
+
+## 0.7.0-paseo.57 - 2026-09-06
+
+- G1–G5 批次的本地候选版本。本条目仅描述源码候选；不代表产物已安装、daemon 已运行、Provider 路由可用或已通过
+  工程验收。
+
+### 新增
+
+- 面向通用宿主的内部可信策略贡献与解析接口，包括经由 `AgentManager` 准入机制的真实非 SLP 目录路径、原生指令与
+  工具的交集、持久化状态和事件投递。
+- 通过生产工具目录提供只读入口 `get_agent_checkpoint`，带有关系与所有者绑定、角色上限、规范的 Council 回执以及
+  精确绑定目标的 Beads 证据。
+- 事件订阅需显式声明，所有者与运行证据在关闭前捕获，策略拆除时会先进入静默。
+
+### 修复
+
+- 持久的完成通知监视会在加载和模式准备之后，于共享的 Provider 启动边界再次检查任务分配是否过期；在此边界过期会
+  产生明确且不重试的丢弃，区分最终投递与仅含权限的记录，并将未变化的运行持久化视为空操作，避免状态通知无限递归。
+- Council 的省略与默认语义以及仅角色模式的兼容性仍由策略负责；部分角色输入保持解析兼容，但不表示必需方法已完备。
+- 注意力的语义摩擦匹配会保留位于先前引用样例之后的实时准入，包括有界的英语和越南语语料。
+
+### 兼容性
+
+- 现有策略所有者继续按 generation 摘要固定；历史 generation 不可用时会拒绝执行，SLP 绝不会替代其他可信所有者。
+- 已关闭 Agent 的快照继续将活动轮次字段保持为 `null`。生命周期丢失提醒要求已捕获的运行启动证据，并且不会把普通的
+  关闭或取消归类为运行丢失。
+
+### 验证
+
+- 当前的聚焦回归测试与静态检查记录在
+  [`.57` 实施 handoff](docs/research/2026-09-06-maestro-slp-implementation-handoff.md)。
+- 本地发布仍要求两个干净的本地提交、产物来源证明、带空闲检查的激活、daemon/WebUI/Beads 回读、新的 Provider 与
+  角色实测，以及 Foundation doctor。对于此源码候选，这些检查仍待完成。
+
 ## 0.22.4 - 2026-12-22
 
 ### 新增

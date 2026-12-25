@@ -38,8 +38,8 @@
 
 ## 0.7.0-paseo.59 - 2026-09-08
 
-Bản sửa transport và admission đã được Lead chấp nhận ở source/test; qualification
-installed/runtime và activation vẫn do Caller thực hiện.
+- Bản sửa transport và admission đã được Lead chấp nhận ở source/test; qualification
+  installed/runtime và activation vẫn do Caller thực hiện.
 
 ### Đã sửa
 
@@ -60,8 +60,8 @@ installed/runtime và activation vẫn do Caller thực hiện.
 
 ## 0.7.0-paseo.57 - 2026-09-06
 
-Bản phát hành ứng viên cục bộ cho tranche G1–G5. Mục này chỉ mô tả source candidate; chưa khẳng định
-artifact đã cài đặt, daemon đang chạy, tuyến provider hoặc engineering acceptance.
+- Bản phát hành ứng viên cục bộ cho tranche G1–G5. Mục này chỉ mô tả source candidate; chưa khẳng định
+  artifact đã cài đặt, daemon đang chạy, tuyến provider hoặc engineering acceptance.
 
 ### Đã thêm
 

@@ -6,6 +6,18 @@ nav: 快速开始
 
 # Hub 快速开始 {#hub-quickstart}
 
+> **下游状态：** 在 Paseo Foundation 中，这一上游流程仅供参考。`paseo hub init` 会在改动任何状态之前返回
+> `HUB_FOUNDATION_ADMISSION_REQUIRED`。只有当 Hub 版本能够通过 daemon 落地携带角色、任务分配、Workspace Protocol
+> 准入以及精确的 Hub 输出授权时，才会重新开放这一流程。
+
+以下内容记录上游稳定版的流程，供审阅和适配设计使用。不要把它当作下游的快速开始来执行：`paseo hub login` 之后不会自动继续，
+`paseo hub init` 会在连接 daemon、读写工作区和部署之前停止。
+
+Foundation 目前可用的首次运行流程见 [Foundation first run](../../docs/foundation-first-run.md)。手动执行 Hub 登录或部署仅用于
+已由人工单独审查的触发器；它本身不授予角色、任务分配或输出权限。
+
+## 上游稳定版参考：下游不可执行 {#upstream-stable-reference--non-executable-downstream}
+
 在你的机器上运行 Hub，通过 Socket Mode 连接 Slack 而无需公开服务器，并用你仓库中的 Agent 回复提及。
 
 你需要已安装并运行的 [Paseo](/docs)、Node.js，以及一个可以创建应用的 Slack 工作区。
