@@ -150,14 +150,14 @@ export function createBellPolicy(dependencies: {
         const target = await agentStorage.get(source.agentId);
         const childReason = target ? childRefusal(target, recipientId, serverId) : null;
         if (childReason === "child-write-lease-released") return refuse(childReason);
+      } else {
+        // Nobody with a role hears from another host, so no Council collection is at stake.
+        return text;
       }
       // Closing notices are a status line without the agent's words or requests.
       if (source.event === "closed") return text;
 
-      // Another host's Council seats cannot be read from here, so they count as unreadable.
-      const seat: FinishNotificationCouncilSeatLookup = local
-        ? await councilSeat(source.agentId)
-        : { status: "unknown" };
+      const seat = await councilSeat(source.agentId);
       if (!isReceiptOnlyBarrier(seat)) return text;
 
       return resolveFinishNotificationContent({
