@@ -47,11 +47,8 @@ export function describeAgentMessage(admission: Admission): string {
 }
 
 /**
- * Tells a subscribed caller how to wait for updates. A caller whose provider cannot steer reads
- * an update only when its current turn ends, so it must not be told to wait inside that turn.
+ * Tells a subscribed caller how to wait for updates. They are queued behind its running turn, so
+ * it must not be told to wait inside that turn.
  */
-export function describeSubscribedUpdates(callerCanSteer: boolean): string {
-  return callerCanSteer
-    ? "Do not poll for status; continue with other work or end your turn until updates arrive."
-    : "Updates reach you when your current turn ends, not before. If you need one sooner, use get_agent_status or get_agent_activity.";
-}
+export const SUBSCRIBED_UPDATES_GUIDANCE =
+  "Updates reach you when your current turn ends, not before. If you need one sooner, use get_agent_status or get_agent_activity.";

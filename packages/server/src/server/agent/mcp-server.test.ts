@@ -5485,10 +5485,12 @@ describe("create_agent MCP tool", () => {
     });
   });
 
-  const subscribedCallerCases = [
-    { callerCanSteer: true, expected: "Do not poll for status", forbidden: "current turn ends" },
-    { callerCanSteer: false, expected: "current turn ends", forbidden: "Do not poll for status" },
-  ];
+  // A notice waits for the caller's turn to end whatever its provider can do.
+  const subscribedCallerCases = [true, false].map((callerCanSteer) => ({
+    callerCanSteer,
+    expected: "Updates reach you when your current turn ends",
+    forbidden: "until updates arrive",
+  }));
 
   async function createSubscribedCallerServer(callerCanSteer: boolean) {
     const { agentManager, agentStorage, spies } = createTestDeps();

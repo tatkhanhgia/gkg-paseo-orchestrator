@@ -1448,29 +1448,23 @@ test("routed host client advertises projectless_workspaces and rounds-trip isola
   });
 });
 
-test.each([
-  { callerCanSteer: true, expected: "Do not poll for status", forbidden: "current turn ends" },
-  { callerCanSteer: false, expected: "current turn ends", forbidden: "Do not poll for status" },
-])(
-  "a remote send tells a subscribed caller who can steer: $callerCanSteer how to wait",
-  async ({ callerCanSteer, expected, forbidden }) => {
-    const hostClient = {
-      fetchAgent: async () => ({ agent: { id: "remote-agent", status: "running" } }),
-      sendMessage: async () => ({ deliveryStatus: "queued", guidance: "Queued." }),
-    } as unknown as DaemonClient;
+test("a remote send tells a subscribed caller its updates wait for the current turn to end", async () => {
+  const hostClient = {
+    fetchAgent: async () => ({ agent: { id: "remote-agent", status: "running" } }),
+    sendMessage: async () => ({ deliveryStatus: "queued", guidance: "Queued." }),
+  } as unknown as DaemonClient;
 
-    const response = await resolverFor(hostClient, visibleCodexCaller).use("srv_older", (host) =>
-      host.sendPrompt(
-        { agentId: "remote-agent", prompt: "Follow up" },
-        { remoteCaller: { canSteer: callerCanSteer, isSubscribed: () => true } },
-      ),
-    );
+  const response = await resolverFor(hostClient, visibleCodexCaller).use("srv_older", (host) =>
+    host.sendPrompt(
+      { agentId: "remote-agent", prompt: "Follow up" },
+      { remoteCaller: { isSubscribed: () => true } },
+    ),
+  );
 
-    const guidance = (response.structuredContent as { guidance: string }).guidance;
-    expect(guidance).toContain(expected);
-    expect(guidance).not.toContain(forbidden);
-  },
-);
+  const guidance = (response.structuredContent as { guidance: string }).guidance;
+  expect(guidance).toContain("Updates reach you when your current turn ends");
+  expect(guidance).not.toContain("until updates arrive");
+});
 
 function remoteRoute(
   features: Record<string, boolean>,

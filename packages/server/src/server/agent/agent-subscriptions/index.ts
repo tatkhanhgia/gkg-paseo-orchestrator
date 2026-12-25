@@ -577,7 +577,9 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
         messageId: input.messageId,
         text,
         source,
-        activeTurnBehavior: "steer",
+        // Never steered: a steer leaves the saved queue before the provider reads it, so a daemon
+        // that stops in between loses the notice.
+        activeTurnBehavior: "queue",
         unarchive: false,
       });
       const acknowledged = receipt.dispatched.catch((error) => {

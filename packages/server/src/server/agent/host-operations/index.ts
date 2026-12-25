@@ -43,7 +43,7 @@ import {
 } from "../tools/types.js";
 import type { AgentCallerPolicy } from "../agent-caller-policy.js";
 import {
-  describeSubscribedUpdates,
+  SUBSCRIBED_UPDATES_GUIDANCE,
   TOP_LEVEL_QUEUED_PROMPT_GUIDANCE,
 } from "../agent-messages/guidance.js";
 
@@ -62,7 +62,6 @@ function isAmbiguousPromptFailure(error: unknown): boolean {
 export interface HostOperationContext extends PaseoToolExecutionContext {
   /** The calling agent as the remote host cannot see it; absent for callers with no agent. */
   remoteCaller?: {
-    canSteer: boolean;
     isSubscribed: (resolvedAgentId: string) => boolean;
   };
 }
@@ -531,7 +530,7 @@ export function createHostResolver(input: {
             const subscribed = remoteCaller?.isSubscribed(agentId) ?? false;
             const subscriptionGuidance =
               remoteCaller && subscribed
-                ? `You are subscribed to this agent and will be notified when it settles, errors, needs input, or closes while active. ${describeSubscribedUpdates(remoteCaller.canSteer)}`
+                ? `You are subscribed to this agent and will be notified when it settles, errors, needs input, or closes while active. ${SUBSCRIBED_UPDATES_GUIDANCE}`
                 : "You are not subscribed to this agent and will not be notified automatically. Call subscribe_agent if you want lifecycle updates.";
             // COMPAT(agentActiveTurnBehaviors): added in v0.17.2, remove after
             // 2027-05-22 once connected-host floor >= v0.17.2. Older hosts return no guidance.

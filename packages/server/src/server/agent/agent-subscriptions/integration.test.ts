@@ -627,8 +627,8 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
     }
   });
 
-  test("reciprocal durable subscriptions settle cleanly with #11915 default-steer finish notices", async () => {
-    const home = await mkdtemp(join(tmpdir(), "subs-reciprocal-steer-"));
+  test("reciprocal durable subscriptions settle cleanly on steering providers without looping", async () => {
+    const home = await mkdtemp(join(tmpdir(), "subs-reciprocal-steering-"));
     homes.push(home);
     const daemon = await openIntegratedDaemon(home, {
       canSteer: true,
@@ -817,8 +817,9 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
       });
 
       c1.session.completeTurn("C1 finished turn 1");
-      await until(() => daemon.notificationsReceived(parent.session) >= 1);
+      await until(() => daemon.delivery.hasPending(parent.id));
       parent.session.completeTurn("Parent waiting on C2");
+      await until(() => daemon.notificationsReceived(parent.session) >= 1);
 
       // Parent is still waiting on C2, so C1 does not get a premature settled notice or loop.
       await new Promise((resolve) => setTimeout(resolve, 150));
@@ -1054,10 +1055,14 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
     }
   });
 
-  test("a restart before a queued notice was recorded hands it over once", async () => {
+  test.each([
+    { recipient: "a provider that cannot steer", canSteer: false },
+    { recipient: "a provider that can steer", canSteer: true },
+  ])("a notice for a recipient busy on $recipient survives a restart, once", async (example) => {
+    const { canSteer } = example;
     const home = await mkdtemp(join(tmpdir(), "subs-still-queued-"));
     homes.push(home);
-    const first = await openIntegratedDaemon(home, { canSteer: false, manualTimers: true });
+    const first = await openIntegratedDaemon(home, { canSteer, manualTimers: true });
     const parent = await first.createAgent("Parent");
     const child = await first.createAgent("Child");
     await first.sendHumanPrompt(parent.id, "Parent task", "queue");
@@ -1070,12 +1075,16 @@ describe("AgentSubscriptions integrated daemon regressions", () => {
     await expect
       .poll(async () => (await first.delivery.list(parent.id)).items.length, { timeout: 10_000 })
       .toBe(1);
+    // The quiet window closes while the parent still runs. The notice must not enter that turn:
+    // a daemon that stops before the provider reads it would lose it.
+    await first.tickTimers();
+    await new Promise((resolve) => setTimeout(resolve, 200));
     await first.close();
 
     const resumed = deferred<void>();
     const heard: string[] = [];
     const second = await openIntegratedDaemon(home, {
-      canSteer: false,
+      canSteer,
       // Only the parent's queue waits, so the restored watch sees the child first.
       waitForResume: async (agentId) => {
         if (agentId === parent.id) await resumed.promise;
