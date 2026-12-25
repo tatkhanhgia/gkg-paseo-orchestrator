@@ -1627,33 +1627,35 @@ describe("stream reducer canonical tool calls", () => {
     );
   });
 
-  it("collapses repeated loading compaction pings into a single marker", () => {
+  it("keeps a new compaction in place after an interrupted one", () => {
     const state = hydrateStreamState([
       {
         event: compactionTimeline("loading", "auto"),
         timestamp: new Date("2025-01-01T10:50:00Z"),
       },
       {
-        event: compactionTimeline("loading"),
-        timestamp: new Date("2025-01-01T10:50:01Z"),
+        event: {
+          type: "timeline",
+          provider: "codex",
+          item: { type: "user_message", text: "Keep going", messageId: "after-interrupt" },
+        },
+        timestamp: new Date("2025-01-01T10:51:00Z"),
       },
       {
-        event: compactionTimeline("loading"),
-        timestamp: new Date("2025-01-01T10:50:02Z"),
+        event: compactionTimeline("loading", "manual"),
+        timestamp: new Date("2025-01-01T10:52:00Z"),
       },
       {
         event: compactionTimeline("completed"),
-        timestamp: new Date("2025-01-01T10:50:03Z"),
+        timestamp: new Date("2025-01-01T10:52:01Z"),
       },
     ]);
 
-    const compactions = state.filter(
-      (item): item is Extract<StreamItem, { kind: "compaction" }> => item.kind === "compaction",
-    );
-
-    assert.strictEqual(compactions.length, 1);
-    assert.strictEqual(compactions[0].status, "completed");
-    assert.strictEqual(compactions[0].trigger, "auto");
+    expect(state).toEqual([
+      expect.objectContaining({ kind: "compaction", status: "loading", trigger: "auto" }),
+      expect.objectContaining({ kind: "user_message", text: "Keep going" }),
+      expect.objectContaining({ kind: "compaction", status: "completed", trigger: "manual" }),
+    ]);
   });
 
   it("renders Claude TodoWrite as todo_list and suppresses tool call badge", () => {
