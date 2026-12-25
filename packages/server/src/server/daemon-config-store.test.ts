@@ -107,6 +107,27 @@ describe("applyMutableProviderConfigToOverrides", () => {
       },
     });
   });
+
+  test("keeps credentials that clients never see when they change a provider", () => {
+    const base = {
+      "codex-work": {
+        extends: "codex",
+        env: { CODEX_HOME: "/work", CODEX_API_KEY: "work-key", REGION: "eu" },
+      },
+    };
+
+    expect(
+      applyMutableProviderConfigToOverrides(base, {
+        "codex-work": { enabled: false, env: { CODEX_HOME: "/moved" } },
+      }),
+    ).toEqual({
+      "codex-work": {
+        extends: "codex",
+        enabled: false,
+        env: { CODEX_HOME: "/moved", CODEX_API_KEY: "work-key" },
+      },
+    });
+  });
 });
 
 describe("DaemonConfigStore", () => {
@@ -464,6 +485,55 @@ describe("DaemonConfigStore", () => {
       ),
     });
     expect(JSON.stringify(config)).not.toContain("OPENAI_API_KEY");
+  });
+
+  test("a provider's saved key survives an env edit and gives way to a credential reference", async () => {
+    const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-config-store-"));
+    tempDirs.push(paseoHome);
+    writeFileSync(
+      path.join(paseoHome, "config.json"),
+      JSON.stringify({
+        version: 1,
+        agents: {
+          providers: {
+            "codex-proxy": {
+              extends: "codex",
+              label: "Codex proxy",
+              env: { OPENAI_BASE_URL: "https://old.example/v1", OPENAI_API_KEY: "saved-key" },
+            },
+          },
+        },
+      }),
+    );
+    const store = new DaemonConfigStore(paseoHome, {
+      relay: { enabled: false },
+      mcp: { injectIntoAgents: false },
+      browserTools: { enabled: false },
+      providers: {},
+      metadataGeneration: { providers: [] },
+      autoArchiveAfterMerge: false,
+      enableTerminalAgentHooks: false,
+      appendSystemPrompt: "",
+    });
+    const savedEnv = () => loadPersistedConfig(paseoHome).agents?.providers?.["codex-proxy"]?.env;
+
+    await store.patch({
+      providers: { "codex-proxy": { env: { OPENAI_BASE_URL: "https://new.example/v1" } } },
+    });
+    expect(savedEnv()).toEqual({
+      OPENAI_BASE_URL: "https://new.example/v1",
+      OPENAI_API_KEY: "saved-key",
+    });
+
+    await store.patch({
+      providers: {
+        "codex-proxy": {
+          credentialRef: "codex-proxy",
+          env: { OPENAI_BASE_URL: "https://new.example/v1" },
+        },
+      },
+    });
+    expect(savedEnv()).toEqual({ OPENAI_BASE_URL: "https://new.example/v1" });
   });
 
   test("materializes one shared credential file for role-specific provider aliases", () => {

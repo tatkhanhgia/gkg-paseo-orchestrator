@@ -19,6 +19,7 @@ import {
   MutableDaemonConfigSchema,
   MutableDaemonConfigPatchSchema,
   PeerDelegationModelRouteSchema,
+  isProviderCredentialEnvironmentKey,
 } from "@getpaseo/protocol/messages";
 import { resolvePeerDelegationProviderPriority } from "@getpaseo/protocol/peer-delegation-priority";
 import { resolveFoundationCredentialFile } from "./foundation-credential-store.js";
@@ -733,6 +734,14 @@ export function applyMutableProviderConfigToOverrides(
     nextOverrides[providerId] = withNormalizedShownModels({
       ...previousOverride,
       ...parsedOverride,
+      ...(parsedOverride.env
+        ? {
+            env: {
+              ...hiddenCredentialEnv(previousOverride, parsedOverride),
+              ...parsedOverride.env,
+            },
+          }
+        : {}),
       ...(parsedOverride.paseoTools
         ? {
             paseoTools: {
@@ -745,6 +754,22 @@ export function applyMutableProviderConfigToOverrides(
   }
 
   return nextOverrides;
+}
+
+/**
+ * Clients get a provider's env without its credentials, so the env they send back cannot mean
+ * "remove the key". Only a new credential reference replaces it.
+ */
+function hiddenCredentialEnv(
+  previous: ProviderOverride | undefined,
+  next: ProviderOverride,
+): Record<string, string> {
+  const replaced =
+    next.credentialRef !== undefined && next.credentialRef !== previous?.credentialRef;
+  if (replaced) return {};
+  return Object.fromEntries(
+    Object.entries(previous?.env ?? {}).filter(([key]) => isProviderCredentialEnvironmentKey(key)),
+  );
 }
 
 /** Shown models keep their first-picked order; an empty list means show every model. */
