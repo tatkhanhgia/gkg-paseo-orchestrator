@@ -1122,7 +1122,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     const [head] = released;
     if (!head) return false;
     const now = head.providerSwitch ? [head] : (modeGroups(released)[0] ?? []);
-    // A non-steering provider keeps agent/finish steer messages queued until turn end rather
+    // A non-steering provider keeps agent steer messages queued until turn end rather
     // than interrupting it. Human promotions ("Send now") and interrupts still replace it.
     if (running && behavior === "steer" && !replaceActiveTurn && !canSteer(recipientId)) {
       await clearUrgency(recipientId, released);

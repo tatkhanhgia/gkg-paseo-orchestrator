@@ -577,8 +577,8 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
         messageId: input.messageId,
         text,
         source,
-        // Never steered: a steer leaves the saved queue before the provider reads it, so a daemon
-        // that stops in between loses the notice.
+        // Never a steer of its own: a steer leaves the saved queue before the provider reads it, so
+        // a daemon that stops in between loses the notice. Another agent's steer still carries it.
         activeTurnBehavior: "queue",
         unarchive: false,
       });

@@ -1532,6 +1532,31 @@ describe("AgentSubscriptions fork bell contracts", () => {
     },
   );
 
+  test.each([
+    { recipient: "with a role", role: "lead" as const, heard: null },
+    { recipient: "without a role", role: undefined, heard: "news from far" },
+  ])(
+    "an agent $recipient hears about an agent on another host: $heard",
+    async ({ role, heard }) => {
+      const world = createRoleWorld();
+      world.records.set("a", agentRecord("a", { role }));
+
+      const text = await world.bellPolicy.screen({
+        recipientId: "a",
+        messageId: "news",
+        source: {
+          kind: "agent-notification",
+          agentId: "far",
+          serverId: "srv_other",
+          event: "finished",
+        },
+        text: "news from far",
+      });
+
+      expect(text).toBe(heard);
+    },
+  );
+
   test.each<{ change: string; apply(world: ReturnType<typeof createRoleWorld>): void }>([
     {
       change: "the recipient released its write lease",

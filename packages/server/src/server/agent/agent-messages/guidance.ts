@@ -51,4 +51,4 @@ export function describeAgentMessage(admission: Admission): string {
  * it must not be told to wait inside that turn.
  */
 export const SUBSCRIBED_UPDATES_GUIDANCE =
-  "Updates reach you when your current turn ends, not before. If you need one sooner, use get_agent_status or get_agent_activity.";
+  "Updates reach you when your current turn ends. If you need one sooner, use get_agent_status or get_agent_activity.";
