@@ -114,9 +114,13 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.relay != 'false') }}
         run: npm run test --workspace=@getpaseo/relay
 
+      # Compiling the client declarations needs about 6 GB, over Node's default heap. Raise it only on
+      # the steps that build the client: test workers would each inherit a job-wide limit.
       - name: Build client dependencies
         if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.sdk != 'false') }}
         run: npm run build:relay && npm run build:client
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
 
       - name: Build plugin SDK
         if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.sdk != 'false') }}
@@ -248,6 +252,8 @@ jobs:
 
       - name: Build server stack
         run: npm run build:server
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
 
       - name: Verify server build provenance
         run: npm run test:build-provenance --workspace=@getpaseo/server
@@ -370,6 +376,8 @@ jobs:
       - &server_build
         name: Build server dependencies
         run: npm run build:server-deps
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
 
       - name: Run server tests
         if: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' }}
@@ -500,6 +508,8 @@ jobs:
 
       - name: Build app dependencies
         run: npm run build:app-deps
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
 
       - name: Run app unit tests
         run: npm run test --workspace=@getpaseo/app
