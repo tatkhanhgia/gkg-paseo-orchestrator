@@ -87,6 +87,28 @@ test("DaemonClient connects to a password-protected daemon", async () => {
   }
 });
 
+test("daemon startup writes the credential files that config.json asks for", async () => {
+  const paseoHomeRoot = mkdtempSync(path.join(tmpdir(), "daemon-credentials-"));
+  const paseoHome = path.join(paseoHomeRoot, ".paseo");
+  mkdirSync(paseoHome);
+  writeFileSync(
+    path.join(paseoHome, "config.json"),
+    JSON.stringify({
+      version: 1,
+      agents: { credentials: { "codex-startup": { OPENAI_API_KEY: "sk-startup-private" } } },
+    }),
+  );
+  const daemon = await createTestPaseoDaemon({ paseoHomeRoot });
+
+  try {
+    // Read before any client connects: asking for the status would write the file too.
+    const file = path.join(paseoHome, "credentials", "providers", "codex-startup.json");
+    expect(JSON.parse(await readFile(file, "utf8")).OPENAI_API_KEY).toBe("sk-startup-private");
+  } finally {
+    await daemon.close();
+  }
+});
+
 test("DaemonClient persists provider credentials in config without returning credential bytes", async () => {
   const daemon = await createTestPaseoDaemon();
   const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
