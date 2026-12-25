@@ -23,9 +23,10 @@ async function startAcpEchoDaemon(fixtureArgs: string[] = []) {
     pluginsEnabled: false,
     mcpEnabled: false,
     providerOverrides: {
-      "acp-echo": {
+      // Custom ACP providers are off in this build, so the echo process stands in for Cursor's.
+      cursor: {
         extends: "acp",
-        label: "ACP Echo",
+        label: "Cursor",
         command: [
           process.execPath,
           path.resolve(import.meta.dirname, "acp-echo-fixture.cjs"),
@@ -63,7 +64,7 @@ async function assistantReplies(client: DaemonClient, agentId: string): Promise<
 
 test("an idle ACP agent whose process was killed answers the next message", async () => {
   const { client, cwd, latestPid, killAcpProcess } = await startAcpEchoDaemon();
-  const agent = await client.createAgent({ provider: "acp-echo", cwd });
+  const agent = await client.createAgent({ provider: "cursor", cwd });
   await client.sendMessage(agent.id, "first");
   expect((await client.waitForFinish(agent.id, 10_000)).status).toBe("idle");
 
@@ -80,7 +81,7 @@ test("an idle ACP agent whose process was killed answers the next message", asyn
 
 test("an ACP agent that cannot reopen its session keeps its history after its process was killed", async () => {
   const { client, cwd, killAcpProcess } = await startAcpEchoDaemon(["no-load"]);
-  const agent = await client.createAgent({ provider: "acp-echo", cwd });
+  const agent = await client.createAgent({ provider: "cursor", cwd });
   await client.sendMessage(agent.id, "first");
   expect((await client.waitForFinish(agent.id, 10_000)).status).toBe("idle");
 

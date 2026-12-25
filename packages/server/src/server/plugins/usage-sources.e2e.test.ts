@@ -31,6 +31,19 @@ import { OpenCodeV2AgentClient } from "../agent/providers/opencode/v2/agent.js";
 import { V2Harness } from "../agent/providers/opencode/test-utils/v2-harness.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 
+// OpenCode ships as source only: product policy keeps it off. This lifts that policy for the test
+// that covers its adapter's usage scopes; every other test runs under the shipped policy.
+const sourceOnly = vi.hoisted(() => ({ provider: null as string | null }));
+vi.mock("@getpaseo/protocol/provider-config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@getpaseo/protocol/provider-config")>();
+  return {
+    ...actual,
+    isPaseoSupportedProvider: (
+      ...args: Parameters<typeof actual.isPaseoSupportedProvider>
+    ): boolean => args[0] === sourceOnly.provider || actual.isPaseoSupportedProvider(...args),
+  };
+});
+
 const fixtureRoot = fileURLToPath(new URL("./test-fixtures/", import.meta.url));
 const subprocessDirectory = fileURLToPath(
   new URL("./test-fixtures/usage-source-directory/", import.meta.url),
@@ -119,6 +132,7 @@ const API_HOST_ENV = [
 ];
 
 afterEach(() => {
+  sourceOnly.provider = null;
   vi.unstubAllEnvs();
 });
 
@@ -627,6 +641,8 @@ export default function contribute(server) {
     daemonVersion: "0.16.2",
     pluginsEnabled: false,
     builtinPlugins: new BuiltinPluginLoader(root, ["launch-source"]),
+    // A bundled plugin's provider is registered only once the user configures it.
+    providerOverrides: { "usage-launch-fixture": { enabled: true } },
   });
   const client = new DaemonClient({
     url: `ws://127.0.0.1:${daemon.port}/ws`,
@@ -658,6 +674,7 @@ export default function contribute(server) {
 }, 60_000);
 
 test("OpenCode v2 agent resolves Codex opencode.db, OpenCode Go, and MiniMax usage across model switches", async () => {
+  sourceOnly.provider = "opencode";
   const root = await mkdtemp(path.join(os.tmpdir(), "usage-opencode-v2-agent-"));
   const home = path.join(root, "home");
   const dataHome = path.join(home, ".local", "share");
@@ -836,6 +853,7 @@ export default function contribute(server) {
     mcpEnabled: false,
     pluginsEnabled: false,
     agentClients: { opencode: openCodeClient },
+    providerOverrides: { opencode: { enabled: true } },
     builtinPlugins: new BuiltinPluginLoader(plugins, [
       "codex-usage-source",
       "opencode-go-usage-source",
@@ -912,19 +930,16 @@ test("#3589: host usage lists each enabled custom provider with strict source sc
   await json(path.join(home, ".codex", "auth.json"), {
     tokens: { access_token: "fixture-codex", account_id: "chatgpt-default" },
   });
-  for (const name of ["work", "personal", "same", "off", "oauth", "wrapper"]) {
-    await json(path.join(dir(`claude-${name}`), ".credentials.json"), {
-      claudeAiOauth: { accessToken: `fixture-${name}` },
+  await json(path.join(dir("claude-work"), ".credentials.json"), {
+    claudeAiOauth: { accessToken: "fixture-claude-work" },
+  });
+  for (const name of ["work", "personal", "off", "key", "wrapper", "stale"]) {
+    await json(path.join(dir(`codex-${name}`), "auth.json"), {
+      tokens: { access_token: `fixture-${name}`, account_id: `chatgpt-${name}` },
     });
   }
-  await json(path.join(dir("claude-stale"), ".credentials.json"), {
-    claudeAiOauth: { accessToken: "fixture-stale", expiresAt: 1 },
-  });
-  await json(path.join(dir("codex-work"), "auth.json"), {
-    tokens: { access_token: "fixture-codex-work", account_id: "chatgpt-work" },
-  });
-  await json(path.join(dir("codex-wrapper"), "auth.json"), {
-    tokens: { access_token: "fixture-codex-wrapper", account_id: "chatgpt-wrapper" },
+  await json(path.join(dir("codex-same"), "auth.json"), {
+    tokens: { access_token: "fixture-codex", account_id: "chatgpt-default" },
   });
 
   // Third-party spy plugin registering both an unscoped source and an unrelated-provider source.
@@ -986,10 +1001,11 @@ export default function contribute(server) {
     fetchApi: `async function fetchApi(url, init) {
   const token = new Headers(init.headers).get('Authorization');
   if (String(url).endsWith('/profile')) {
-    const uuid = { 'Bearer fixture-work': 'work', 'Bearer fixture-personal': 'personal', 'Bearer fixture-off': 'off', 'Bearer fixture-oauth': 'oauth', 'Bearer fixture-wrapper': 'wrapper' }[token] || 'default';
+    const uuid = token === 'Bearer fixture-claude-work' ? 'work' : 'default';
     return new Response(JSON.stringify({ account: { uuid }, organization: { uuid: 'org' } }));
   }
-  const pct = { 'Bearer fixture-work': 24, 'Bearer fixture-personal': 68, 'Bearer fixture-codex-work': 41 }[token] || 10;
+  if (token === 'Bearer fixture-stale') return new Response(null, { status: 401 });
+  const pct = { 'Bearer fixture-work': 41, 'Bearer fixture-personal': 68 }[token] || 10;
   return new Response(JSON.stringify({ rate_limit: { primary_window: { used_percent: pct } }, five_hour: { utilization: pct } }));
 }`,
   });
@@ -997,63 +1013,12 @@ export default function contribute(server) {
     pluginsEnabled: true,
     builtinPlugins,
     providerOverrides: {
+      // Claude-derived providers are off in this build, whatever their configuration says.
       "claude-work": {
         extends: "claude",
         label: "Claude (work)",
-        env: {
-          CLAUDE_CONFIG_DIR: dir("claude-work"),
-          OPENAI_API_KEY: "secret-openai-work",
-          GITHUB_TOKEN: "secret-github-work",
-          MY_SECRET: "secret-custom-work",
-        },
-      },
-      "claude-oauth": {
-        extends: "claude",
-        label: "Claude (OAuth token)",
-        env: {
-          CLAUDE_CONFIG_DIR: dir("claude-oauth"),
-          CLAUDE_CODE_OAUTH_TOKEN: "secret-oauth-work",
-        },
-      },
-      "claude-wrapper": {
-        extends: "claude",
-        label: "Claude (wrapper)",
-        command: ["/opt/homebrew/bin/teamclaude", "run", "--"],
-        env: {
-          CLAUDE_CONFIG_DIR: dir("claude-wrapper"),
-        },
-      },
-      "claude-personal": {
-        extends: "claude",
-        label: "Claude (personal)",
-        env: {
-          CLAUDE_CONFIG_DIR: dir("claude-personal"),
-          MY_SECRET: "secret-custom-personal",
-        },
-      },
-      "claude-same": {
-        extends: "claude",
-        label: "Claude (same)",
-        env: { CLAUDE_CONFIG_DIR: dir("claude-same") },
-      },
-      "claude-stale": {
-        extends: "claude",
-        label: "Claude (stale)",
-        env: { CLAUDE_CONFIG_DIR: dir("claude-stale") },
-      },
-      "claude-off": {
-        extends: "claude",
-        label: "Claude (off)",
-        enabled: false,
-        env: { CLAUDE_CONFIG_DIR: dir("claude-off") },
-      },
-      "claude-secret-only": {
-        extends: "claude",
-        label: "Claude (API key)",
-        env: {
-          ANTHROPIC_API_KEY: "secret-only-key",
-          MY_SECRET: "secret-only-val",
-        },
+        enabled: true,
+        env: { CLAUDE_CONFIG_DIR: dir("claude-work") },
       },
       "codex-work": {
         extends: "codex",
@@ -1061,16 +1026,52 @@ export default function contribute(server) {
         env: {
           CODEX_HOME: dir("codex-work"),
           OPENAI_API_KEY: "secret-openai-work",
-          MY_SECRET: "secret-codex-custom",
+          GITHUB_TOKEN: "secret-github-work",
+          MY_SECRET: "secret-custom-work",
         },
+      },
+      "codex-key": {
+        extends: "codex",
+        label: "Codex (API key)",
+        env: { CODEX_HOME: dir("codex-key"), CODEX_API_KEY: "secret-codex-key" },
       },
       "codex-wrapper": {
         extends: "codex",
         label: "Codex (wrapper)",
         command: ["/opt/homebrew/bin/teamcodex", "run", "--"],
+        env: { CODEX_HOME: dir("codex-wrapper") },
+      },
+      "codex-personal": {
+        extends: "codex",
+        label: "Codex (personal)",
         env: {
-          CODEX_HOME: dir("codex-wrapper"),
+          CODEX_HOME: dir("codex-personal"),
+          ANTHROPIC_API_KEY: "secret-anthropic-key",
+          ANTHROPIC_AUTH_TOKEN: "secret-anthropic-token",
+          CLAUDE_CODE_OAUTH_TOKEN: "secret-claude-oauth",
+          MY_SECRET: "secret-custom-personal",
         },
+      },
+      "codex-same": {
+        extends: "codex",
+        label: "Codex (same)",
+        env: { CODEX_HOME: dir("codex-same") },
+      },
+      "codex-stale": {
+        extends: "codex",
+        label: "Codex (stale)",
+        env: { CODEX_HOME: dir("codex-stale") },
+      },
+      "codex-off": {
+        extends: "codex",
+        label: "Codex (off)",
+        enabled: false,
+        env: { CODEX_HOME: dir("codex-off") },
+      },
+      "codex-secret-only": {
+        extends: "codex",
+        label: "Codex (secrets only)",
+        env: { OPENAI_API_KEY: "secret-only-key", MY_SECRET: "secret-only-val" },
       },
     },
   });
@@ -1090,22 +1091,17 @@ export default function contribute(server) {
 
     expect(await availableById()).toEqual({
       "claude:default.org": 10,
-      "claude:work.org": 24,
-      "claude:personal.org": 68,
       "codex:chatgpt-default": 10,
       "codex:chatgpt-work": 41,
+      "codex:chatgpt-personal": 68,
     });
     expect((await listed("unavailable")).map((entry) => entry.loginErrors)).toEqual([
       [
         {
-          harness: "Claude (stale)",
+          harness: "Codex (stale)",
           report: {
             status: "unavailable",
-            problem: {
-              kind: "expired",
-              expiresAt: "1970-01-01T00:00:00.001Z",
-              refreshedBy: "claude",
-            },
+            problem: { kind: "rejected", status: 401, refreshedBy: "codex" },
           },
         },
       ],
@@ -1141,8 +1137,7 @@ export default function contribute(server) {
     const claudeSessions = recorded.filter(
       (entry) => entry.source === "claude" && entry.scope.kind === "session",
     );
-    expect(claudeSessions.length).toBeGreaterThan(0);
-    expect(claudeSessions.every((entry) => entry.scope.provider === "claude")).toBe(true);
+    expect(claudeSessions).toEqual([]);
 
     const codexSessions = recorded.filter(
       (entry) => entry.source === "codex" && entry.scope.kind === "session",
@@ -1157,6 +1152,7 @@ export default function contribute(server) {
       expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
       expect(env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
       expect(env).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
+      expect(env).not.toHaveProperty("CODEX_API_KEY");
       expect(env).not.toHaveProperty("OPENAI_API_KEY");
       expect(env).not.toHaveProperty("GITHUB_TOKEN");
       expect(env).not.toHaveProperty("MY_SECRET");
@@ -1166,12 +1162,11 @@ export default function contribute(server) {
     expect(serializedSpyScopes).not.toContain("shell-github-secret");
     expect(serializedSpyScopes).not.toContain("shell-openai-secret");
 
-    await client.patchDaemonConfig({ providers: { "claude-work": { enabled: false } } });
+    await client.patchDaemonConfig({ providers: { "codex-work": { enabled: false } } });
     expect(Object.keys(await availableById()).sort()).toEqual([
       "claude:default.org",
-      "claude:personal.org",
       "codex:chatgpt-default",
-      "codex:chatgpt-work",
+      "codex:chatgpt-personal",
     ]);
   } finally {
     await client.close();
@@ -1221,26 +1216,23 @@ test("#3589: a provider whose agents talk to another API host has no login in th
 test("#3589: an empty default store and disabled built-in provider do not hide configured accounts", async () => {
   for (const name of API_HOST_ENV) vi.stubEnv(name, undefined);
   const root = await mkdtemp(path.join(os.tmpdir(), "usage-empty-default-"));
-  const providerOverrides: Record<string, ProviderOverride> = { claude: { enabled: false } };
+  const providerOverrides: Record<string, ProviderOverride> = { codex: { enabled: false } };
   for (let i = 0; i < 5; i++) {
     const configDir = path.join(root, `account-${i}`);
-    await json(path.join(configDir, ".credentials.json"), {
-      claudeAiOauth: { accessToken: `fixture-independent-${i}` },
+    await json(path.join(configDir, "auth.json"), {
+      tokens: { access_token: `fixture-${i}`, account_id: `independent-${i}` },
     });
-    providerOverrides[`claude-${i}`] = {
-      extends: "claude",
+    providerOverrides[`codex-${i}`] = {
+      extends: "codex",
       label: `Account ${i}`,
-      env: { CLAUDE_CONFIG_DIR: configDir },
+      env: { CODEX_HOME: configDir },
     };
   }
   const builtinPlugins = await injectedUsageSources({
     root,
     lookup: { home: path.join(root, "empty-home"), env: {} },
-    fetchApi: `async function fetchApi(url, init) {
-      const token = new Headers(init.headers).get('Authorization');
-      const uuid = token.slice('Bearer fixture-independent-'.length);
-      if (String(url).endsWith('/profile')) return new Response(JSON.stringify({account:{uuid},organization:{uuid:'independent'}}));
-      return new Response(JSON.stringify({five_hour:{utilization:7},seven_day:{utilization:13}}));
+    fetchApi: `async function fetchApi() {
+      return new Response(JSON.stringify({ rate_limit: { primary_window: { used_percent: 7 } } }));
     }`,
   });
   const daemon = await createTestPaseoDaemon({
@@ -1253,7 +1245,7 @@ test("#3589: an empty default store and disabled built-in provider do not hide c
     await client.connect();
     const reports = (await client.listUsageReports()).reports;
     expect(reports.map((x) => x.id).sort()).toEqual(
-      [0, 1, 2, 3, 4].map((i) => `claude:${i}.independent`),
+      [0, 1, 2, 3, 4].map((i) => `codex:independent-${i}`),
     );
     expect(reports.every((x) => x.report.status === "available")).toBe(true);
   } finally {
@@ -1701,11 +1693,7 @@ test("documented custom provider configurations discover identical usage account
         command: ["/home/user/codex-dev/target/release/codex"],
         env: { CODEX_HOME: dir("codex-nightly") },
       },
-      "pi-tilde": {
-        extends: "pi",
-        label: "Pi (Tilde)",
-        env: { PI_CODING_AGENT_DIR: "~/pi-work" },
-      },
+      pi: { enabled: true, env: { PI_CODING_AGENT_DIR: "~/pi-work" } },
       opencode: {
         env: {
           PASEO_OPENCODE_SERVER_URL: "http://127.0.0.1:4096",
@@ -1721,9 +1709,8 @@ test("documented custom provider configurations discover identical usage account
     const ids = (await client.listUsageReports({ forceRefresh: true })).reports
       .map((entry) => entry.id)
       .sort();
+    // Claude-derived providers are off in this build, so none of their accounts are listed.
     expect(ids).toEqual([
-      "claude:claude-nightly.org",
-      "claude:claude-work.org",
       "claude:pi-tilde.org",
       "codex:chatgpt-nightly",
       "codex:chatgpt-pi-tilde",

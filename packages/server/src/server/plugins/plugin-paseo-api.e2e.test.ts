@@ -172,6 +172,7 @@ export default function contribute(server: PluginServerContext) {
 
   const daemon = await createTestPaseoDaemon({
     agentClients: { ...createTestAgentClients(), pi: createTestAgentClient("pi") },
+    providerOverrides: { pi: { enabled: true } },
   });
   const client = new DaemonClient({
     url: `ws://127.0.0.1:${daemon.port}/ws`,

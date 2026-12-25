@@ -1632,7 +1632,8 @@ test.each([
     saved: true,
     name: "paseo",
     other: false,
-    error: /paseo.*plugin tools-test.*agent saved configuration/,
+    // Saved configuration never holds this name, so there is no plugin collision to report.
+    error: /MCP server name paseo is reserved for Paseo runtime/,
   },
   {
     target: "Paseo internal server",
@@ -2093,7 +2094,7 @@ export default function contribute(server) {
     createTestAgentClient("claude", { supportsMcpServers: true }),
   );
   const policyDisabledClient = wrapClient(
-    createTestAgentClient("opencode", { supportsMcpServers: true }),
+    createTestAgentClient("pi", { supportsMcpServers: true }),
   );
 
   const daemon = await createTestPaseoDaemon({
@@ -2105,12 +2106,12 @@ export default function contribute(server) {
       "acp-no-mcp-default": acpNoMcpDefaultClient,
       "acp-no-http": acpNoHttpClient,
       claude: disabledToolsClient,
-      opencode: policyDisabledClient,
+      pi: policyDisabledClient,
     },
     mcpEnabled: true,
     providerOverrides: {
       claude: { paseoTools: { disabledTools: ["list_agents", "create_agent"] } },
-      opencode: { paseoTools: { enabled: false } },
+      pi: { enabled: true, paseoTools: { enabled: false } },
     },
   });
   const client = new DaemonClient({
@@ -2201,14 +2202,15 @@ export default function contribute(server) {
     });
 
     // 6. Provider paseoTools disabled
-    expect(await openFor("opencode")).toEqual({
+    expect(await openFor("pi")).toEqual({
       tools: false,
       disabledTools: [],
       appendSystemPrompt: true,
       mcpServers: true,
     });
 
-    // 7. daemon.tools.enabled === false -> capabilities.tools === false even on HTTP MCP & native providers
+    // 7. daemon.tools.enabled === false withholds tools that travel over HTTP MCP. Native tools do
+    // not depend on that switch, so their providers still get them and must say so.
     await client.patchDaemonConfig({ tools: { enabled: false } });
     expect(await openFor("codex")).toEqual({
       tools: false,
@@ -2217,7 +2219,7 @@ export default function contribute(server) {
       mcpServers: true,
     });
     expect(await openFor("native-only")).toEqual({
-      tools: false,
+      tools: true,
       disabledTools: [],
       appendSystemPrompt: true,
       mcpServers: false,

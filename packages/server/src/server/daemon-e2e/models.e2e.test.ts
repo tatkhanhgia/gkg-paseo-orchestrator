@@ -383,7 +383,8 @@ test("bundled Hoplite requires a config entry and removal survives restart", asy
   try {
     const before = await client.getProvidersSnapshot();
     expect(before.entries.some((entry) => entry.provider === "hoplite")).toBe(false);
-    expect(before.entries.some((entry) => entry.provider === "antigravity")).toBe(true);
+    // Every bundled plugin provider waits for a config entry here, not only Hoplite's.
+    expect(before.entries.some((entry) => entry.provider === "antigravity")).toBe(false);
     expect(await readFile(record, "utf8")).toBe("");
 
     await client.patchDaemonConfig({
