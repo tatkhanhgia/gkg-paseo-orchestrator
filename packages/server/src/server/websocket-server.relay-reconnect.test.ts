@@ -1149,9 +1149,14 @@ describe("relay external socket reconnect behavior", () => {
     );
 
     await vi.waitFor(() => expect(logger.error).toHaveBeenCalled());
-    const serializedLogs = JSON.stringify(logger.error.mock.calls);
-    expect(serializedLogs).not.toContain(secret);
-    expect(serializedLogs).toContain("[redacted]");
+    // The failure is logged by name only: neither the frame nor the error message is recorded.
+    expect(logger.error.mock.calls).toEqual([
+      [{ errorName: "Error" }, "Failed to parse/handle message"],
+    ]);
+    const everyLogCall = [logger.trace, logger.debug, logger.info, logger.warn, logger.error].map(
+      (level) => level.mock.calls,
+    );
+    expect(JSON.stringify(everyLogCall)).not.toContain(secret);
     await server.close();
   });
 

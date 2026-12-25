@@ -6,8 +6,8 @@ import { SPONSORS, SPONSOR_CONTACT_HREF, sponsorHref } from "./sponsors";
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const WEBSITE_PUBLIC = fileURLToPath(new URL("../../public", import.meta.url));
 // Each README invites sponsors to the sponsor page in its own language, where the website has one.
+// README.md is this fork's install guide and carries no sponsor table; see the case below.
 const READMES = [
-  { readme: "README.md", sponsorPage: "https://paseo.sh/sponsor" },
   { readme: "README.zh-CN.md", sponsorPage: "https://paseo.sh/zh-CN/sponsor" },
   { readme: "README.ja.md", sponsorPage: "https://paseo.sh/sponsor" },
   { readme: "README.ko.md", sponsorPage: "https://paseo.sh/sponsor" },
@@ -72,6 +72,16 @@ describe("SPONSORS", () => {
       ]);
     },
   );
+
+  it("are not advertised in the fork's own README.md", () => {
+    const text = readFileSync(`${REPO_ROOT}README.md`, "utf8");
+
+    expect(text).not.toContain("<!-- Sponsors:");
+    expect(text).not.toContain("paseo.sh/sponsor");
+    for (const sponsor of SPONSORS) {
+      expect(text).not.toContain(new URL(sponsor.url).hostname);
+    }
+  });
 });
 
 describe("SPONSOR_CONTACT_HREF", () => {

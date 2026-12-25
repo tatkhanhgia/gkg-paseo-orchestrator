@@ -5,12 +5,23 @@ import path from "node:path";
 import { runAcpProvider } from "@getpaseo/plugin/server/acp";
 import type { ProviderRegistration } from "@getpaseo/plugin/server/provider";
 import { BUILTIN_PROVIDER_IDS } from "@getpaseo/protocol/provider-manifest";
-import { afterEach, describe, expect, onTestFinished, test } from "vitest";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { resolveDaemonVersion } from "../daemon-version.js";
 import { ProviderSnapshotManager } from "./provider-snapshot-manager.js";
 import { GenericACPAgentClient } from "./providers/generic-acp-agent.js";
+
+// The fork disables custom ACP providers; the core client case still covers how they are probed.
+vi.mock("@getpaseo/protocol/provider-config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@getpaseo/protocol/provider-config")>();
+  return {
+    ...actual,
+    isPaseoSupportedProvider: (
+      ...args: Parameters<typeof actual.isPaseoSupportedProvider>
+    ): boolean => args[0] === "core-acp" || actual.isPaseoSupportedProvider(...args),
+  };
+});
 
 const tempDirs: string[] = [];
 

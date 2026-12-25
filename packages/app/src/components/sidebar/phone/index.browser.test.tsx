@@ -18,6 +18,7 @@ import { SidebarModelProvider } from "@/components/sidebar/workspaces";
 import { CoreActionsProvider } from "@/core-actions";
 import { ToastProvider } from "@/contexts/toast-context";
 import { APP_SETTINGS_KEY, DEFAULT_CLIENT_SETTINGS } from "@/hooks/use-settings";
+import { COORDINATION_SIDEBAR_ITEM_IDS } from "@/sidebar-nav/model";
 import { i18n } from "@/i18n/i18next";
 import { getTopOverlayLayer, hasActiveOverlay } from "@/keyboard";
 import { MobilePanelsProvider } from "@/mobile-panels/provider";
@@ -1116,6 +1117,8 @@ describe("Phone sidebar usage strip", () => {
       APP_SETTINGS_KEY,
       JSON.stringify({
         ...DEFAULT_CLIENT_SETTINGS,
+        // The fork's coordination rows sit in this same gap; hide them so only Usage can fill it.
+        sidebarNavItems: COORDINATION_SIDEBAR_ITEM_IDS.map((key) => ({ key, visible: false })),
         sidebarFooterItems: [{ key: "usage", visible: false }],
       }),
     );
