@@ -132,6 +132,12 @@ import {
 } from "./role-binding.js";
 import { LaunchContractReceiptSchema } from "./launch-contract.js";
 import { ExternalEffectCatalogSchema } from "./external-effect-catalog.js";
+import {
+  BeadsCentralEndpointSchema,
+  FoundationCredentialRefSchema,
+  PeerDelegationRunModeSchema,
+  type PeerDelegationRunMode,
+} from "./foundation-config.js";
 import { RoleProfileCatalogSchema, RoleProfilePreferencesMapSchema } from "./role-profile.js";
 import {
   CoordinationSignalResolutionSchema,
@@ -380,8 +386,12 @@ export const PeerDelegationModelRouteSchema = z
 
 export type PeerDelegationModelRoute = z.infer<typeof PeerDelegationModelRouteSchema>;
 
-export const PeerDelegationRunModeSchema = z.enum(["guarded", "unattended"]);
-export type PeerDelegationRunMode = z.infer<typeof PeerDelegationRunModeSchema>;
+export {
+  BeadsCentralEndpointSchema,
+  FoundationCredentialRefSchema,
+  PeerDelegationRunModeSchema,
+  type PeerDelegationRunMode,
+};
 
 const MutablePeerDelegationConfigSchema = z
   .object({
@@ -437,22 +447,6 @@ const MutableRelayConfigSchema = z
     requireProtectedSecurity: z.boolean().optional(),
   })
   .passthrough();
-export const FoundationCredentialRefSchema = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u);
-export const BeadsCentralEndpointSchema = z.url().superRefine((value, context) => {
-  const endpoint = new URL(value);
-  if (endpoint.protocol !== "http:" && endpoint.protocol !== "https:") {
-    context.addIssue({
-      code: "custom",
-      message: "Beads Central endpoint must use http or https",
-    });
-  }
-  if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
-    context.addIssue({
-      code: "custom",
-      message: "Beads Central endpoint must not contain credentials, query, or fragment",
-    });
-  }
-});
 const MutableBeadsCentralConfigSchema = z
   .object({
     endpoint: BeadsCentralEndpointSchema.default("http://127.0.0.1:6769"),

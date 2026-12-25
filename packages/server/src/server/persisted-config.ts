@@ -21,13 +21,16 @@ import {
   writePrivateFileAtomic,
   writePrivateFileAtomicSync,
 } from "./private-files.js";
-import { AgentProfileSchema, AgentSkillSelectionSchema } from "@getpaseo/protocol/agent-profile";
+import {
+  AgentProfileSchema,
+  AgentSkillSelectionSchema,
+  PeerSubroleSchema,
+} from "@getpaseo/protocol/agent-profile";
 import {
   BeadsCentralEndpointSchema,
   FoundationCredentialRefSchema,
   PeerDelegationRunModeSchema,
-  PeerSubroleSchema,
-} from "@getpaseo/protocol/messages";
+} from "@getpaseo/protocol/foundation-config";
 import { DirectoryPluginSourceSchema, PluginIdSchema } from "@getpaseo/protocol/plugin-config";
 import { TerminalProfileSchema } from "@getpaseo/protocol/terminal-profile";
 import { DaemonPermissionSchema } from "@getpaseo/protocol/daemon-permissions";

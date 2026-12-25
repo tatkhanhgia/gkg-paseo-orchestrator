@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { FoundationCredentialRefSchema } from "@getpaseo/protocol/messages";
+import { FoundationCredentialRefSchema } from "@getpaseo/protocol/foundation-config";
 import {
   loadPersistedConfig,
   savePersistedConfig,
