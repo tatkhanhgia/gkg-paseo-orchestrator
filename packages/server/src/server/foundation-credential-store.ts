@@ -108,7 +108,6 @@ export class FoundationCredentialStore {
 
   constructor(paseoHome: string) {
     this.paseoHome = path.resolve(paseoHome);
-    this.syncConfiguredCredentialFiles();
   }
 
   public getStatus(credentialRef: string): FoundationCredentialStatus {
@@ -169,7 +168,11 @@ export class FoundationCredentialStore {
     return { credentialRef: validRef, configured: false };
   }
 
-  private syncConfiguredCredentialFiles(): void {
+  /**
+   * Writes the credential files that config.json asks for. The daemon calls it once at startup;
+   * the constructor stays free of reads because every client session builds a store.
+   */
+  public restoreCredentialFiles(): void {
     const credentials = loadPersistedConfig(this.paseoHome).agents?.credentials ?? {};
     for (const [credentialRef, credential] of Object.entries(credentials)) {
       this.writeCredentialFile(credentialRef, credential.OPENAI_API_KEY);

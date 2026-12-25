@@ -1244,6 +1244,8 @@ async function assemblePaseoDaemon({
     path.join(config.paseoHome, "projects", "projects.json"),
     logger,
   );
+  const credentialStore = new FoundationCredentialStore(config.paseoHome);
+  credentialStore.restoreCredentialFiles();
   beadsService = new BeadsCentralService({
     logger,
     getConfig: () =>
@@ -1251,7 +1253,7 @@ async function assemblePaseoDaemon({
         endpoint: "http://127.0.0.1:6769",
         credentialRef: "beads-central",
       },
-    credentialStore: new FoundationCredentialStore(config.paseoHome),
+    credentialStore,
     projectRegistry,
   });
   const chatService = new FileBackedChatService({
