@@ -1017,26 +1017,35 @@ describe("mapACPUsage", () => {
     });
   });
 
-  test("maps ACP usage_update into provider-neutral context telemetry", () => {
+  test("maps ACP usage_update into provider-neutral context telemetry", async () => {
     const session = createSession();
-    const events = asInternals<ACPSessionInternals>(session).translateSessionUpdate({
-      sessionUpdate: "usage_update",
-      used: 85_000,
-      size: 100_000,
-      cost: { amount: 1.25, currency: "usd" },
+    asInternals<ACPSessionInternals>(session).sessionId = "session-1";
+    const events: unknown[] = [];
+    session.subscribe((event) => {
+      if (event.type === "usage_updated") events.push(event);
     });
+    for (const currency of ["usd", "EUR"]) {
+      await session.sessionUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "usage_update",
+          used: 85_000,
+          size: 100_000,
+          cost: { amount: 1.25, currency },
+        },
+      });
+    }
 
+    const usage = { contextWindowUsedTokens: 85_000, contextWindowMaxTokens: 100_000 };
     expect(events).toEqual([
       {
         type: "usage_updated",
         provider: "claude-acp",
         turnId: undefined,
-        usage: {
-          contextWindowUsedTokens: 85_000,
-          contextWindowMaxTokens: 100_000,
-          totalCostUsd: 1.25,
-        },
+        usage: { ...usage, totalCostUsd: 1.25 },
       },
+      // Only dollar costs fit the field.
+      { type: "usage_updated", provider: "claude-acp", turnId: undefined, usage },
     ]);
   });
 });

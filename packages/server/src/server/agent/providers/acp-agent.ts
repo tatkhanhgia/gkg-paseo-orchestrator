@@ -4241,6 +4241,9 @@ export class ACPAgentSession implements AgentSession, ACPClient {
         ...this.currentTurnUsage,
         contextWindowMaxTokens,
         contextWindowUsedTokens,
+        ...(update.cost?.currency.toUpperCase() === "USD"
+          ? { totalCostUsd: update.cost.amount }
+          : {}),
       },
       turnId: this.activeForegroundTurnId ?? undefined,
     });
