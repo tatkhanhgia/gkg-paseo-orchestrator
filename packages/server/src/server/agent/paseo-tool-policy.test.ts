@@ -32,6 +32,8 @@ describe("Paseo tool policy", () => {
     expect(
       isPaseoToolEnabled({ enabled: true, disabledTools: ["list_agents"] }, "create_agent"),
     ).toBe(true);
+    expect(isPaseoToolEnabled({ disabledTools: ["plugin_echo"] }, "plugin_echo")).toBe(false);
+    expect(isPaseoToolEnabled({ disabledTools: ["plugin_echo"] }, "plugin_other")).toBe(true);
   });
 
   test("denies absent and unknown tools when an allowlist is present", () => {
