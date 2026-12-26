@@ -3,7 +3,7 @@
   "version": "0.1.1",
   "description": "Interactive Paseo plugin example for modal forms, scrolling, and clipboard actions",
   "homepage": "https://paseo.sh/docs/plugins",
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/getpaseo/paseo.git",

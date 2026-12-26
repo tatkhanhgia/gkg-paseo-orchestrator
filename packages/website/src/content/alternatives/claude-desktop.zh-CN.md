@@ -9,7 +9,7 @@ order: 55
 
 Claude Desktop 是 Anthropic 推出的应用，在 macOS、Windows 和 Linux 上提供 Claude Chat、Cowork 和 Claude Code。
 
-Paseo 是一个开源的 Agent 式开发环境。你可以在各自独立的 worktree 中并行运行多个 Agent，编辑文件，审查 diff 和拉取请求，并用终端和内置的桌面浏览器测试你的应用。它以 Apache-2.0 许可提供桌面端、移动端、Web 和 CLI。
+Paseo 是一个开源的 Agent 式开发环境。你可以在各自独立的 worktree 中并行运行多个 Agent，编辑文件，审查 diff 和拉取请求，并用终端和内置的桌面浏览器测试你的应用。它以 AGPL-3.0 许可提供桌面端、移动端、Web 和 CLI。
 
 ![Paseo 桌面端和移动端应用](/hero-mockup.png)
 
@@ -96,7 +96,7 @@ Claude 在其自己的移动端和应用界面中支持语音。Claude Code 本�
 
 |                                | Paseo                                                                              | Claude Desktop                               |
 | ------------------------------ | ---------------------------------------------------------------------------------- | -------------------------------------------- |
-| 许可证                         | 开源（Apache-2.0）                                                                 | 未以开源形式发布                             |
+| 许可证                         | 开源（AGPL-3.0）                                                                   | 未以开源形式发布                             |
 | 需要账号                       | 否                                                                                 | Claude 账号                                  |
 | 桌面应用                       | 是（一键安装，内置 daemon）                                                        | 是（macOS、Linux、Windows）                  |
 | 移动应用                       | 是（原生，与桌面端功能一致）                                                       | Claude 应用（Dispatch 和 Cowork）            |

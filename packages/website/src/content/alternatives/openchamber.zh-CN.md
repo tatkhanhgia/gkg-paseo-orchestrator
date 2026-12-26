@@ -1,6 +1,6 @@
 ---
 title: 支持多 Provider 编排的 OpenChamber 替代品
-description: Paseo 是一个 OpenChamber 替代品，适合需要多个 Agent harness、应用插件以及 Apache-2.0 代码库的开发者。
+description: Paseo 是一个 OpenChamber 替代品，适合需要多个 Agent harness、应用插件以及 AGPL-3.0 代码库的开发者。
 nav: OpenChamber
 order: 52
 ---
@@ -9,7 +9,7 @@ order: 52
 
 OpenChamber 是一个以 MIT 许可发布、围绕 OpenCode 构建的工作区，提供桌面端、Web、VS Code、服务端以及基于 Capacitor 的移动客户端。
 
-Paseo 可以从桌面端、移动端、Web 和 CLI 编排多种编码 Agent harness。它以 Apache-2.0 许可开源。
+Paseo 可以从桌面端、移动端、Web 和 CLI 编排多种编码 Agent harness。它以 AGPL-3.0 许可开源。
 
 ![Paseo 桌面端和移动端应用](/hero-mockup.png)
 
@@ -57,7 +57,7 @@ OpenChamber 的 CLI 用于运行和管理它的服务端、远程访问和更新
 
 |                                | Paseo                                                                              | OpenChamber                                   |
 | ------------------------------ | ---------------------------------------------------------------------------------- | --------------------------------------------- |
-| 许可证                         | 开源（Apache-2.0）                                                                 | 开源（MIT）                                   |
+| 许可证                         | 开源（AGPL-3.0）                                                                   | 开源（MIT）                                   |
 | 需要账号                       | 否                                                                                 | -                                             |
 | 桌面应用                       | 是（一键安装，内置 daemon）                                                        | 是（macOS、Linux、Windows）                   |
 | 移动应用                       | 是（原生，与桌面端功能一致）                                                       | 是（Capacitor WebView）                       |

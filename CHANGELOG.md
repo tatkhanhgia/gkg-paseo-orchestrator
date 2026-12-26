@@ -12,6 +12,8 @@
   "Open issues" của project.
 - Plugin provider `mistral-vibe` bị tắt cùng các provider chưa được Foundation đánh giá.
 - `nightly.yml` mới của upstream được đỗ trong `.github/workflows-disabled/` cùng các lane publish khác.
+- Bản phân phối giữ giấy phép AGPL-3.0-or-later; văn bản Apache-2.0 và ghi chú bản quyền của upstream đi
+  kèm trong `LICENSE.Apache-2.0` ở từng gói.
 
 ## 0.8.0-paseo.1 - 2026-09-21
 

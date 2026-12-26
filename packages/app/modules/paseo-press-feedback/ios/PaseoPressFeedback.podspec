@@ -3,7 +3,7 @@ Pod::Spec.new do |s|
   s.version        = '0.1.0'
   s.summary        = 'Native accepted press feedback for Paseo'
   s.description    = 'Paints accepted press feedback independently of React commits'
-  s.license        = 'Apache-2.0'
+  s.license        = 'AGPL-3.0-or-later'
   s.author         = 'Paseo'
   s.homepage       = 'https://paseo.sh'
   s.platforms      = { :ios => '15.1' }

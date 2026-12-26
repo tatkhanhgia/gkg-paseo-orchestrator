@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -236,12 +237,20 @@ test("superseded CI and packaging runs cancel everywhere except main", () => {
   }
 });
 
-test("published npm packages declare and ship the repository license", () => {
+// The fork distributes under AGPL-3.0-or-later. Upstream Paseo is Apache-2.0, so its license text
+// and copyright notice travel with every package that carries upstream code.
+const FORK_LICENSE = "AGPL-3.0-or-later";
+const UPSTREAM_LICENSE_SHA256 = "79d5aedce6aa0adc547336dc1bd34c5cc9308ba110fac7079ed97515ee573ad3";
+
+test("shipped packages declare the fork license and carry both license texts", () => {
   const rootManifest = JSON.parse(readFileSync(new URL("package.json", repoRoot), "utf8"));
   assert.match(rootManifest.scripts["release:publish"], /scripts\/publish-release-packages\.mjs/);
   assert.match(rootManifest.scripts["release:ship"], /^npm run release:push$/);
   assert.match(rootManifest.scripts["release:ship:beta"], /^npm run release:push$/);
-  const workspaceArgs = PUBLISH_WORKSPACES.map((workspace) => `--workspace=${workspace}`);
+  assert.equal(rootManifest.license, FORK_LICENSE);
+  // The downstream release archive adds the Foundation CLI to the npm package set.
+  const shippedWorkspaces = [...PUBLISH_WORKSPACES, "@getpaseo/foundation-cli"];
+  const workspaceArgs = shippedWorkspaces.map((workspace) => `--workspace=${workspace}`);
   const packed = JSON.parse(
     execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json", ...workspaceArgs], {
       cwd: repoRoot,
@@ -258,20 +267,59 @@ test("published npm packages declare and ship the repository license", () => {
   const licenses = packed.map(({ name, files }) => ({
     name,
     license: manifests.get(name).manifest.license,
-    files: files.filter((file) => file.path === "LICENSE").map((file) => file.path),
+    // Build output is absent from a fresh checkout, so only source files are compared.
+    files: files
+      .map((file) => file.path)
+      .filter((path) => !path.startsWith("dist/") && /(^|\/)LICENSE[^/]*$/.test(path))
+      .sort(),
   }));
+  const thirdPartyLicenses = {
+    "@getpaseo/highlight": ["src/astro/LICENSE", "src/hcl/LICENSE"],
+  };
   assert.deepEqual(
     licenses,
-    PUBLISH_WORKSPACES.map((workspace) => ({
+    shippedWorkspaces.map((workspace) => ({
       name: workspace,
-      license: "Apache-2.0",
-      files: ["LICENSE"],
+      license: FORK_LICENSE,
+      files: ["LICENSE", "LICENSE.Apache-2.0", ...(thirdPartyLicenses[workspace] ?? [])],
     })),
   );
   const repositoryLicense = readFileSync(new URL("LICENSE", repoRoot), "utf8");
+  assert.match(repositoryLicense, /^Copyright \(c\) 2025-present Mohamed Boudra$/m);
+  assert.match(repositoryLicense, /^\s*GNU AFFERO GENERAL PUBLIC LICENSE\n\s*Version 3,/m);
   for (const { name } of packed) {
     const { directory } = manifests.get(name);
     assert.equal(readFileSync(new URL("LICENSE", directory), "utf8"), repositoryLicense, name);
+    const upstreamLicense = readFileSync(new URL("LICENSE.Apache-2.0", directory));
+    assert.equal(
+      createHash("sha256").update(upstreamLicense).digest("hex"),
+      UPSTREAM_LICENSE_SHA256,
+      name,
+    );
+  }
+});
+
+test("only third-party components declare a license other than the fork's", () => {
+  const read = (path) => readFileSync(new URL(path, repoRoot), "utf8");
+  const tracked = (pattern) =>
+    execFileSync("git", ["ls-files", pattern], { cwd: repoRoot, encoding: "utf8" })
+      .split("\n")
+      .filter(Boolean);
+  const declared = [
+    ...tracked("*package.json").map((path) => [path, JSON.parse(read(path)).license]),
+    // Podspecs that read package.json have no literal here; their manifest is covered above.
+    ...tracked("*.podspec").map((path) => [
+      path,
+      /\.license\s*=\s*['"]([^'"]+)['"]/.exec(read(path))?.[1],
+    ]),
+  ].filter(([, license]) => license !== undefined);
+  assert.deepEqual(Object.fromEntries(declared.filter(([, license]) => license !== FORK_LICENSE)), {
+    "packages/expo-two-way-audio/package.json": "MIT",
+    "packages/react-native-enriched-markdown/package.json": "MIT",
+  });
+  // nixpkgs names AGPL-3.0-or-later `agpl3Plus`.
+  for (const path of ["nix/package.nix", "nix/desktop-package.nix"]) {
+    assert.equal(/license = lib\.licenses\.(\w+);/.exec(read(path))?.[1], "agpl3Plus", path);
   }
 });
 

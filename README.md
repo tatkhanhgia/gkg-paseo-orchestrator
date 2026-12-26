@@ -216,4 +216,6 @@ checksum to the downstream GitHub Release. A manual run with `publish=false` qua
 without creating a release.
 
 Paseo Foundation Downstream is derived from
-[`getpaseo/paseo`](https://github.com/getpaseo/paseo). License: AGPL-3.0.
+[`getpaseo/paseo`](https://github.com/getpaseo/paseo). License: [AGPL-3.0-or-later](LICENSE).
+Upstream is licensed under Apache-2.0; its license text and copyright notice are kept in
+[`LICENSE.Apache-2.0`](LICENSE.Apache-2.0). Third-party components keep their own licenses.

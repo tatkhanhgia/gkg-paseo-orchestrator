@@ -83,7 +83,7 @@ Agent 运行在你自己的机器上，使用你现有的工具、配置和凭�
 
 Paseo 支持 Claude Code、Codex、GitHub Copilot、OpenCode、Pi、Antigravity、Mistral Vibe、Muse Code，以及其他兼容 ACP 的 Agent。CLI、TypeScript SDK 和 MCP 工具为自动化开放了 Agent 和工作区操作。插件可以扩展 Provider、工作流和应用界面。
 
-分发方式：Mac、Windows、Linux、iOS 和 Android 原生应用；Web 应用；Homebrew；npm。源代码：Apache-2.0，位于 https://github.com/getpaseo/paseo。官网：https://paseo.sh。
+分发方式：Mac、Windows、Linux、iOS 和 Android 原生应用；Web 应用；Homebrew；npm。源代码：AGPL-3.0-or-later，位于 https://github.com/webplode/paseo-doctrine-downstream。上游：Apache-2.0，位于 https://github.com/getpaseo/paseo。官网：https://paseo.sh。
 `,
     docs: "文档",
     alternatives: "替代方案",

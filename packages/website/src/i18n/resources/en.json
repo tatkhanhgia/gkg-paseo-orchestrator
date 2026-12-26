@@ -409,7 +409,7 @@
     },
     "closingCta": {
       "title": "Get started with Paseo",
-      "description": "Download the desktop app or run the daemon on any machine. Open source under Apache 2.0."
+      "description": "Download the desktop app or run the daemon on any machine. Open source under AGPL-3.0."
     },
     "socialProof": {
       "title": "Loved by developers",
@@ -470,7 +470,7 @@
       "libraryDescription": "Built by developers on the same plugin API your agents use",
       "browse": "Browse plugins",
       "docs": "Plugin docs",
-      "license": "Paseo is Apache 2.0.",
+      "license": "This distribution is AGPL-3.0. Upstream Paseo is Apache 2.0.",
       "fork": "Fork the repo"
     },
     "philosophy": {

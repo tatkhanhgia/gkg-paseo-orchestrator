@@ -3,6 +3,7 @@
   "version": "0.22.4-paseo.1",
   "private": true,
   "description": "Install and diagnose the Paseo Foundation distribution",
+  "license": "AGPL-3.0-or-later",
   "bin": {
     "paseo-foundation": "bin/paseo-foundation"
   },

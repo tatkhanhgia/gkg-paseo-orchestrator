@@ -1,6 +1,6 @@
 ---
 title: 支持原生移动端的开源 Superset 替代品
-description: Paseo 是一个采用 Apache-2.0 许可的 Superset 替代品，无需账号即可在本地运行，并支持覆盖其服务端和客户端的应用插件。
+description: Paseo 是一个采用 AGPL-3.0 许可的 Superset 替代品，无需账号即可在本地运行，并支持覆盖其服务端和客户端的应用插件。
 nav: Superset
 order: 51
 ---
@@ -9,7 +9,7 @@ order: 51
 
 Superset 是一个源代码可见的桌面工作区，用于在并行的 Git worktree 中运行 CLI 编码 Agent。它包括 CLI、SDK、MCP 服务器和远程主机。
 
-Paseo 可以从桌面端、移动端、Web 和 CLI 编排编码 Agent。它以 Apache-2.0 许可开源。
+Paseo 可以从桌面端、移动端、Web 和 CLI 编排编码 Agent。它以 AGPL-3.0 许可开源。
 
 ![Paseo 桌面端和移动端应用](/hero-mockup.png)
 
@@ -17,11 +17,11 @@ Paseo 可以从桌面端、移动端、Web 和 CLI 编排编码 Agent。它以 A
 
 Superset 提供一个以终端为中心的工作区，用于在并行的 Git worktree 中运行许多 CLI Agent。它需要 Superset 账号和 GitHub 登录，其源代码以 Elastic License 2.0 发布。
 
-Paseo 无需账号即可在本地运行，采用 Apache 2.0 许可，为受支持的 Agent harness 提供结构化界面，并支持带有服务端行为和原生客户端组件的应用插件。
+Paseo 无需账号即可在本地运行，采用 AGPL-3.0 许可，为受支持的 Agent harness 提供结构化界面，并支持带有服务端行为和原生客户端组件的应用插件。
 
 ## 许可证 {#license}
 
-Paseo 以 Apache-2.0 许可开源。你可以审计、fork、修改和重新分发它。
+Paseo 以 AGPL-3.0 许可开源。你可以审计、fork、修改和重新分发它。
 
 Superset 以 Elastic License 2.0 发布源代码。你可以使用和修改它，但该许可证限制把 Superset 作为托管服务提供，也限制绕过受许可证保护的功能。
 
@@ -67,7 +67,7 @@ Superset 有一个免费的个人版。团队功能、远程访问和集成属�
 
 |                                | Paseo                                                                              | Superset                                               |
 | ------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| 许可证                         | 开源（Apache-2.0）                                                                 | 源代码可见（Elastic License 2.0）                      |
+| 许可证                         | 开源（AGPL-3.0）                                                                   | 源代码可见（Elastic License 2.0）                      |
 | 需要账号                       | 否                                                                                 | 是，需要 GitHub 登录                                   |
 | 桌面应用                       | 是（一键安装，内置 daemon）                                                        | 是（macOS，Linux 为实验性）                            |
 | 移动应用                       | 是（原生，与桌面端功能一致）                                                       | 即将推出                                               |

@@ -11,6 +11,8 @@
 - 上游重新设计的侧边栏保留了 Topology、Portfolios、Rooms、Councils 以及项目的 "Open issues" 入口。
 - 插件 Provider `mistral-vibe` 与其他尚未经 Foundation 评估的 Provider 一并禁用。
 - 上游新增的 `nightly.yml` 与其他发布流程一起停放在 `.github/workflows-disabled/`。
+- 本发行版继续采用 AGPL-3.0-or-later 许可证；上游的 Apache-2.0 文本和版权声明随各个包附在
+  `LICENSE.Apache-2.0` 中。
 
 ## 0.8.0-paseo.1 - 2026-09-21
 

@@ -409,7 +409,7 @@
     },
     "closingCta": {
       "title": "开始使用 Paseo",
-      "description": "下载桌面应用，或在任意机器上运行 daemon。基于 Apache 2.0 开源。"
+      "description": "下载桌面应用，或在任意机器上运行 daemon。基于 AGPL-3.0 开源。"
     },
     "socialProof": {
       "title": "深受开发者喜爱",
@@ -470,7 +470,7 @@
       "libraryDescription": "开发者用的是和你的 Agent 相同的插件 API",
       "browse": "浏览插件",
       "docs": "插件文档",
-      "license": "Paseo 采用 Apache 2.0 许可证。",
+      "license": "本发行版采用 AGPL-3.0 许可证。上游 Paseo 采用 Apache 2.0 许可证。",
       "fork": "Fork 仓库"
     },
     "philosophy": {

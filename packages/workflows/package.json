@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Durable, subject-keyed workflow state machine, IR, DSL, and YAML compiler for Paseo",
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-or-later",
   "files": [
     "dist",
     "!dist/**/*.map",

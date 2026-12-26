@@ -3,7 +3,7 @@ Pod::Spec.new do |s|
   s.version        = '0.1.0'
   s.summary        = 'Native stateless deflate-raw frame codec for Paseo'
   s.description    = 'Streams RFC 1951 deflate-raw encode/decode via Apple Compression.framework with strict maxOutputBytes caps'
-  s.license        = 'Apache-2.0'
+  s.license        = 'AGPL-3.0-or-later'
   s.author         = 'Paseo'
   s.homepage       = 'https://paseo.sh'
   s.platforms      = { :ios => '15.1' }

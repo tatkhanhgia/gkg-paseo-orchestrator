@@ -3,7 +3,7 @@ Pod::Spec.new do |s|
   s.version        = '0.1.0'
   s.summary        = 'Native terminal renderer for Paseo'
   s.description    = 'Shapes and paints terminal frames on the terminal cell grid'
-  s.license        = 'Apache-2.0'
+  s.license        = 'AGPL-3.0-or-later'
   s.author         = 'Paseo'
   s.homepage       = 'https://paseo.sh'
   s.platforms      = { :ios => '15.1' }

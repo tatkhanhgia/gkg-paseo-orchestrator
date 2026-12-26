@@ -20,7 +20,7 @@ Paseo 是一个开源的 Agent 开发环境，直接在你自己的机器上运�
 
 **为自动化与扩展而构建**。通过 [CLI](/docs/cli) 在任意 shell 中自动化管理工作区与会话，使用[编排](/docs/orchestration)跨 Provider 委派任务，或借助[定时任务](/docs/schedules)运行周期性工作。你可以通过内置 [MCP 服务器](/docs/mcp)连接外部工具，使用 [TypeScript SDK](/docs/sdk) 编写自定义工作流，借助[插件](/docs/plugins)扩展应用和服务器，或使用 [Paseo Hub](/docs/hub) 从 GitHub、Linear、Slack 和 Discord 触发运行。
 
-**默认开源且注重隐私**。Paseo 基于 Apache-2.0 许可开源，不收集遥测数据，不包含跟踪代码，也不要求注册 Paseo 账号。所有连接模式与信任边界均记录在[安全概览](/docs/security)中。
+**默认开源且注重隐私**。Paseo 基于 AGPL-3.0 许可开源，不收集遥测数据，不包含跟踪代码，也不要求注册 Paseo 账号。所有连接模式与信任边界均记录在[安全概览](/docs/security)中。
 
 ## 客户端与服务器 {#client-and-server}
 

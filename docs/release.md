@@ -8,6 +8,11 @@ Repository `webplode/paseo-doctrine-downstream` không publish các package dư�
 `scripts/downstream-publish-guard.test.mjs` giữ boundary này fail-closed. Release downstream dùng
 version dạng `X.Y.Z-paseo.N` và tag khớp chính xác `paseo-vX.Y.Z-paseo.N`.
 
+Bản phân phối dùng AGPL-3.0-or-later; upstream dùng Apache-2.0. Mỗi gói được ship mang hai file: `LICENSE`
+(giống hệt `LICENSE` ở gốc repo) và `LICENSE.Apache-2.0` (nguyên văn giấy phép và ghi chú bản quyền của
+upstream, không sửa). Sau mỗi lần merge upstream, đổi nhãn Apache-2.0 mới của gói first-party về AGPL và giữ
+nguyên giấy phép của component bên thứ ba; `scripts/ci-workflow.test.mjs` kiểm cả hai việc.
+
 Luồng mặc định là [phát hành macOS ARM64 local](#phát-hành-macos-arm64-local).
 Phần dưới mô tả workflow cloud legacy đa nền tảng, chỉ dùng khi chủ động chọn phát hành đủ bốn target.
 

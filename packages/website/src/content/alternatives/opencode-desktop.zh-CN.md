@@ -9,7 +9,7 @@ order: 56
 
 OpenCode Desktop 是 OpenCode 的桌面应用。它目前以 beta 版本提供，支持 macOS、Windows 和 Linux。
 
-Paseo 是一个开源的 Agent 式开发环境。你可以在各自独立的 worktree 中并行运行多个 Agent，编辑文件，审查 diff 和拉取请求，并用终端和内置的桌面浏览器测试你的应用。它以 Apache-2.0 许可提供桌面端、移动端、Web 和 CLI。
+Paseo 是一个开源的 Agent 式开发环境。你可以在各自独立的 worktree 中并行运行多个 Agent，编辑文件，审查 diff 和拉取请求，并用终端和内置的桌面浏览器测试你的应用。它以 AGPL-3.0 许可提供桌面端、移动端、Web 和 CLI。
 
 ![Paseo 桌面端和移动端应用](/hero-mockup.png)
 
@@ -86,7 +86,7 @@ OpenCode 支持在同一个项目上进行多会话工作。如果你希望为 O
 
 两者都是开源的。
 
-Paseo 采用 Apache-2.0 许可，通过你掌控的 daemon 运行你的 Agent。OpenCode 是开源的，并表示默认不会存储你的代码或上下文数据。你创建的 OpenCode 分享链接是公开的。
+Paseo 采用 AGPL-3.0 许可，通过你掌控的 daemon 运行你的 Agent。OpenCode 是开源的，并表示默认不会存储你的代码或上下文数据。你创建的 OpenCode 分享链接是公开的。
 
 ## 语音 {#voice}
 
@@ -96,7 +96,7 @@ Paseo 支持语音输入和实时语音模式。语音转文字和文字转语�
 
 |                                | Paseo                                                                              | OpenCode Desktop                   |
 | ------------------------------ | ---------------------------------------------------------------------------------- | ---------------------------------- |
-| 许可证                         | 开源（Apache-2.0）                                                                 | 开源（MIT）                        |
+| 许可证                         | 开源（AGPL-3.0）                                                                   | 开源（MIT）                        |
 | 需要账号                       | 否                                                                                 | -                                  |
 | 桌面应用                       | 是（一键安装，内置 daemon）                                                        | 是（beta，macOS、Linux、Windows）  |
 | 移动应用                       | 是（原生，与桌面端功能一致）                                                       | 否                                 |

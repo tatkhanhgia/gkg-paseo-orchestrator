@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Paseo plugin example: an agent list beside an embedded agent chat",
   "homepage": "https://paseo.sh/docs/plugins",
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/getpaseo/paseo.git",

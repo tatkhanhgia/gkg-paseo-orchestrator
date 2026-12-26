@@ -21,7 +21,7 @@ Your code, credentials, and agent runtimes stay on your laptop or servers while 
 
 **Built for automation and extension.** Automate workspaces and sessions from any shell with the [CLI](/docs/cli), delegate work across providers with [orchestration](/docs/orchestration), or run recurring jobs with [schedules](/docs/schedules). Connect outside tools through the built-in [MCP server](/docs/mcp), script custom workflows with the [TypeScript SDK](/docs/sdk), extend the app and server with [plugins](/docs/plugins), or trigger runs from GitHub, Linear, Slack, and Discord with [Paseo Hub](/docs/hub).
 
-**Open source and private by default.** Paseo is licensed under Apache-2.0, collects no telemetry, includes no tracking, and requires no Paseo account. Every connection model and trust boundary is documented in the [security overview](/docs/security).
+**Open source and private by default.** Paseo is licensed under AGPL-3.0, collects no telemetry, includes no tracking, and requires no Paseo account. Every connection model and trust boundary is documented in the [security overview](/docs/security).
 
 ## Client and server
 
