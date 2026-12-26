@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { Logger } from "pino";
 import { isPaseoSupportedProvider } from "@getpaseo/protocol/provider-config";
 
@@ -10,7 +11,7 @@ import type { PaseoToolCatalog } from "./tools/types.js";
 
 export interface AgentProviderRuntime {
   snapshotManager: ProviderSnapshotManager;
-  setPaseoToolCatalog(catalog: Pick<PaseoToolCatalog, "tools"> | null): void;
+  setPaseoToolCatalogFactory(factory: (() => Pick<PaseoToolCatalog, "tools">) | null): void;
   shutdown(): Promise<void>;
 }
 
@@ -24,13 +25,19 @@ export async function createAgentProviderRuntime(
   options: CreateAgentProviderRuntimeOptions,
 ): Promise<AgentProviderRuntime> {
   const openCodeOverride = options.snapshotManager.providerOverrides?.opencode;
+  const configuredPort =
+    options.snapshotManager.runtimeSettings?.opencode?.env?.PASEO_OPENCODE_BRIDGE_PORT;
+  const port = configuredPort === undefined ? undefined : Number(configuredPort);
+  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535))
+    throw new Error("PASEO_OPENCODE_BRIDGE_PORT must be an integer between 1 and 65535");
   const bridge =
     openCodeOverride?.enabled === true && isPaseoSupportedProvider("opencode", openCodeOverride)
-      ? new OpenCodeBridge({ paseoHome: options.paseoHome, logger: options.logger })
+      ? new OpenCodeBridge({ paseoHome: options.paseoHome, logger: options.logger, port })
       : null;
   try {
     await bridge?.start();
     const snapshotManager = new ProviderSnapshotManager({
+      catalogCachePath: join(options.paseoHome, "cache", "provider-catalogs.json"),
       ...options.snapshotManager,
       logger: options.logger.child({ module: "provider-snapshot-manager" }),
       ...(bridge ? { openCodeBridge: bridge } : {}),
@@ -38,7 +45,7 @@ export async function createAgentProviderRuntime(
     let shutdownPromise: Promise<void> | null = null;
     return {
       snapshotManager,
-      setPaseoToolCatalog: (catalog) => bridge?.setManifestCatalog(catalog),
+      setPaseoToolCatalogFactory: (factory) => bridge?.setManifestCatalogFactory(factory),
       shutdown: () => {
         shutdownPromise ??= shutdownProviderRuntime(snapshotManager, bridge);
         return shutdownPromise;

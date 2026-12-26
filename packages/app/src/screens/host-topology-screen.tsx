@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { router } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { Network } from "lucide-react-native";
+import Network from "lucide-react-native/icons/network";
 import { Pressable, ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { MenuHeader } from "@/components/headers/menu-header";

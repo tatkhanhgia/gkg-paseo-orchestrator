@@ -35,6 +35,10 @@ vi.mock("@getpaseo/protocol/paseo-tool-manifest", () => ({
 }));
 
 vi.mock("react-native", () => ({
+  Platform: {
+    OS: "web",
+    select: (spec: { web?: unknown; default?: unknown }) => spec.web ?? spec.default,
+  },
   View: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
     React.createElement("div", { "data-testid": testID }, children),
   Text: ({ children, testID }: { children?: React.ReactNode; testID?: string }) =>
@@ -109,6 +113,20 @@ vi.mock("@/components/adaptive-modal-sheet", () => ({
         : null,
       children,
     ),
+}));
+
+vi.mock("@/components/settings", () => ({
+  SettingsCard: ({ children }: { children?: React.ReactNode }) =>
+    React.createElement("div", null, children),
+  SettingsRow: ({
+    label,
+    hint,
+    children,
+  }: {
+    label?: string;
+    hint?: string;
+    children?: React.ReactNode;
+  }) => React.createElement("div", null, label, hint, children),
 }));
 
 vi.mock("@/components/ui/alert", () => ({

@@ -157,7 +157,10 @@ try {
       ) {
         return false;
       }
-      const client = await tryConnectToDaemon({ host, timeout: 500 });
+      const client = await tryConnectToDaemon({
+        target: { kind: "endpoint", host },
+        timeout: 500,
+      });
       if (!client) return false;
       await client.close().catch(() => undefined);
       return true;

@@ -59,7 +59,8 @@ export interface ResolveFinishNotificationContentInput {
 
 const FINISH_NOTIFICATION_MESSAGE_LIMIT = 4000;
 
-function isReceiptOnlyBarrier(lookup: FinishNotificationCouncilSeatLookup): boolean {
+/** Whether a seat's words and requests must be withheld: sealed, unfinished or unreadable. */
+export function isReceiptOnlyBarrier(lookup: FinishNotificationCouncilSeatLookup): boolean {
   if (lookup.status === "not_council") return false;
   if (lookup.status === "unknown") return true;
   return lookup.seat.phase === "sealed" || lookup.seat.terminal !== true;

@@ -16,6 +16,8 @@ from the code or external sources.
 | [unistyles.md](unistyles.md) | Unistyles gotchas — `useUnistyles()` is forbidden, alternatives in order |
 | [floating-panels.md](floating-panels.md) | Anchored popovers — Portal/Modal escape for Android, lifecycle gates, keyboard-shared-value, status-bar offset, the flash |
 | [menus.md](menus.md) | The menu engine — popover vs sheet, submenu pages, hover intent, when a decision earns a submenu |
+| [keyboard-shortcuts.md](keyboard-shortcuts.md) | Action and keybinding registries, action scopes, overlay covers, plugin actions, key sources, badges, iOS `UIKeyCommand` limits |
+| [drag-reorder.md](drag-reorder.md) | Drag to reorder — `DraggableList` and its handle, the scroll view that must host the drag, grip placement, testing on a phone |
 | [expo-router.md](expo-router.md) | Expo Router route ownership, startup restore, and native blank-screen gotchas |
 | [notifications.md](notifications.md) | Notification tap ownership, native replay and acknowledgement, startup handoff, and payload QA |
 | [file-icons.md](file-icons.md) | Material icon theme integration for the file explorer |
@@ -39,15 +41,22 @@ from the code or external sources.
 | [dev-pilot.md](dev-pilot.md) | Controlled macOS dev-pilot install, qualification, stop conditions, rollback, and known limits |
 | [plugins.md](plugins.md) | Local plugin manifest, directory source config, RPCs, native surfaces, and attachment sources |
 | [website-i18n.md](website-i18n.md) | Website languages: locale URLs, translated Markdown pairs, `{#id}` anchors, Chinese style |
-| [service-proxy.md](service-proxy.md) | Service proxy: exposing workspace scripts at public URLs, DNS setup, reverse proxy config |
 | [relay-endpoint-security.md](relay-endpoint-security.md) | Relay E2EE modes: Noise NK mapping, record framing, negotiation, the `requireProtectedSecurity` flag, close codes |
 | [development.md](development.md) | Dev server, build sync gotchas, CLI reference, agent state, Playwright MCP |
 | [rpc-namespacing.md](rpc-namespacing.md) | WebSocket RPC naming convention — dotted namespaces and `.request`/`.response` pairs |
 | [protocol-compatibility.md](protocol-compatibility.md) | Why app/daemon versions drift, protocol vs feature contract, capability gating, COMPAT tagging |
 | [protocol-validation.md](protocol-validation.md) | zod-aot generated inbound WebSocket validation, patched compiler regressions, schema-purity rules |
 | [connected-hosts.md](connected-hosts.md) | Daemon-owned host registrations, routed SDK scopes, identity and authority boundaries |
+| [mcp-server.md](mcp-server.md) | MCP server for outside clients: `/mcp` on the daemon port, ephemeral tunnel isolation, bearer tokens in SQLite, access presets |
+| [permissions.md](permissions.md) | Semantic daemon permissions, principals, credentials, pairing invitations, and Hub authority |
 | [terminal-performance.md](terminal-performance.md) | Terminal latency pipeline, coalescing/backpressure invariants, benchmark + perf spec usage |
-| [markdown-renderer.md](markdown-renderer.md) | Shared Markdown engine, native selection, links, images and library constraints |
+| [terminal-rendering.md](terminal-rendering.md) | Native terminal view: xterm owns the grid, cluster placement, emoji widths, mixed-direction limits, render regression |
+| [terminal-worker.md](terminal-worker.md) | Terminal worker process model, socket/record/secret, protocol-bump rule and draining, the worker's file copy, Windows desktop |
+| [timeline-sync.md](timeline-sync.md) | Owned agent history, rewind retirements, live stream vs authoritative fetch, paged catch-up, client replica |
+| [agent-stream-performance.md](agent-stream-performance.md) | Assistant text pipeline — coalescing window, paced reveal, why arrival lumps are smoothed at render |
+| [running-indicators.md](running-indicators.md) | Loader, status ring, tool-call shimmer — motion policy, compositor loops on web, native-driver clock, why not CSS keyframes |
+| [agent-stream-disclosure.md](agent-stream-disclosure.md) | Expand/collapse in the chat timeline — hold contract, native anchor sequence, frame spacing, render-window cost |
+| [markdown-renderer.md](markdown-renderer.md) | Shared Markdown engine, the vendored library fork, native selection, links, images and library constraints |
 | [native-text-selection.md](native-text-selection.md) | Native diagram grouping, selection boundaries and leading inline image limitations |
 | [file-observation.md](file-observation.md) | Recursive watcher ownership, Linux constraints, teardown invariants, and Parcel comparison |
 | [testing.md](testing.md) | TDD workflow, determinism, real dependencies over mocks, test organization |

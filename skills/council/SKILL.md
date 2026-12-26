@@ -126,7 +126,7 @@ smallest returned role set needed by the chosen tier. Do not hand-author substit
 sentinel labels.
 
 Every core seat is then a fresh parent-owned Paseo agent in the Lead's current workspace. Use
-agent-scoped `create_agent` with `notifyOnFinish: true`, top-level `role: peer`, the exact labels from
+agent-scoped `create_agent` with `subscribe: true`, top-level `role: peer`, the exact labels from
 `start_council`, and the native execution specialization below.
 
 ### Solution Architect
@@ -180,7 +180,7 @@ role: peer
 executionProfile: <omit for Scout | solution-architect | reviewer>
 launchProfileId: <exact Human-approved profile returned by list_profiles for this peerSubrole>
 initialPrompt: <neutral brief + this seat's distinct mandate>
-notifyOnFinish: true
+subscribe: true
 assignment:
   version: 1
   disposition: independent-review
@@ -201,7 +201,7 @@ parent ownership. Passing both is invalid, and passing either is unnecessary for
 Council. When Agent Profile routing is configured, also omit `provider` and `settings`: the exact
 `launchProfileId` supplies provider/model/mode/thinking. Do not pass legacy relationship/workspace
 objects. Launch required Round 1 seats in parallel where the tool surface permits, keep every returned
-agent ID, and wait for finish notifications rather than polling.
+agent ID, and wait for subscription notifications rather than polling.
 
 ### Scout
 

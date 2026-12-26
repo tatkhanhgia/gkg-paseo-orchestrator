@@ -9,7 +9,7 @@ import {
   type NavigateToLastWorkspaceDeps,
   type NavigateToWorkspaceDeps,
 } from "./navigation";
-import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
+import type { WorkspaceDescriptor } from "@/stores/session-store";
 
 interface RecordedTab {
   workspaceKey: string;
@@ -35,7 +35,6 @@ function createFakeDeps(overrides: Partial<NavigateToWorkspaceDeps> = {}) {
       return null;
     },
     getSessionWorkspaces: () => null,
-    getSessionAgents: () => [] as Agent[],
     isWorkspaceLayoutHydrated: () => true,
     openTab: ({ workspaceKey, target, pin = false }) => {
       openedTabs.push({ workspaceKey, target, pin });
@@ -78,6 +77,37 @@ describe("workspace navigation", () => {
     expect(revealed).toEqual([null]);
   });
 
+  it("returns to the sidebar without revealing workspace content first", () => {
+    const surfaces: (string | undefined)[] = [];
+    let clearedSidebarReturn = 0;
+    const { deps, navigations } = createFakeDeps({
+      revealWorkspace: (_workspaceKey, surface) => surfaces.push(surface),
+      clearSettingsSidebarReturn: () => {
+        clearedSidebarReturn += 1;
+      },
+    });
+    navigateToWorkspace({ serverId: "server", workspaceId: "workspace", surface: "sidebar" }, deps);
+    expect(surfaces).toEqual(["sidebar"]);
+    expect(clearedSidebarReturn).toBe(0);
+    expect(navigations).toEqual(["/h/server/workspace/workspace"]);
+  });
+
+  it("clears any pending Settings sidebar return on explicit workspace navigation", () => {
+    const workspace = { id: "workspace" } as WorkspaceDescriptor;
+    let clearedSidebarReturn = 0;
+    const { deps } = createFakeDeps({
+      getSessionWorkspaces: () => new Map([[workspace.id, workspace]]),
+      clearSettingsSidebarReturn: () => {
+        clearedSidebarReturn += 1;
+      },
+    });
+    navigateToWorkspace(
+      { serverId: "server", workspaceId: "workspace", target: { kind: "agent", agentId: "root" } },
+      deps,
+    );
+    expect(clearedSidebarReturn).toBe(1);
+  });
+
   it("reveals an explicit target after opening instead of forcing center", () => {
     const workspace = { id: "workspace" } as WorkspaceDescriptor;
     const { deps, revealed } = createFakeDeps({
@@ -105,49 +135,27 @@ describe("workspace navigation", () => {
     expect(remembered).toEqual([{ serverId: "server-1", workspaceId: "workspace-a" }]);
   });
 
-  it("focuses the attention agent's tab when a workspace has one", () => {
+  it("reveals the workspace without choosing a different tab", () => {
     const workspace = {
       id: "workspace-a",
       workspaceDirectory: "/repo/workspace-a",
     } as WorkspaceDescriptor;
-    const agent = {
-      id: "agent-1",
-      cwd: "/repo/workspace-a",
-      workspaceId: "workspace-a",
-      requiresAttention: true,
-      attentionReason: "permission",
-    } as unknown as Agent;
     const { deps, openedTabs } = createFakeDeps({
       getSessionWorkspaces: () => new Map([[workspace.id, workspace]]),
-      getSessionAgents: () => [agent],
     });
 
     navigateToWorkspace({ serverId: "server-1", workspaceId: "workspace-a" }, deps);
 
-    expect(openedTabs).toEqual([
-      {
-        workspaceKey: "server-1:workspace-a",
-        target: { kind: "agent", agentId: "agent-1" },
-        pin: false,
-      },
-    ]);
+    expect(openedTabs).toEqual([]);
   });
 
-  it("keeps an explicit tab authoritative over an attention agent", () => {
+  it("opens an explicitly requested tab", () => {
     const workspace = {
       id: "workspace-a",
       workspaceDirectory: "/repo/workspace-a",
     } as WorkspaceDescriptor;
-    const agent = {
-      id: "agent-1",
-      cwd: "/repo/workspace-a",
-      workspaceId: "workspace-a",
-      requiresAttention: true,
-      attentionReason: "permission",
-    } as unknown as Agent;
     const { deps, openedTabs } = createFakeDeps({
       getSessionWorkspaces: () => new Map([[workspace.id, workspace]]),
-      getSessionAgents: () => [agent],
     });
 
     navigateToWorkspace(
@@ -166,6 +174,22 @@ describe("workspace navigation", () => {
         pin: false,
       },
     ]);
+  });
+
+  it("carries a request for a tab through a deferred open", () => {
+    const { deps, deferredTabs } = createFakeDeps({ getSessionWorkspaces: () => new Map() });
+
+    navigateToWorkspace(
+      {
+        serverId: "server-1",
+        workspaceId: "workspace-a",
+        target: { kind: "agent", agentId: "agent-1" },
+        asTab: true,
+      },
+      deps,
+    );
+
+    expect(deferredTabs[0]).toMatchObject({ asTab: true });
   });
 
   it("defers an agent tab until a missing workspace is recovered", () => {
@@ -277,5 +301,28 @@ describe("workspace navigation", () => {
 
     expect(navigateToLastWorkspace(deps)).toBe(true);
     expect(navigations).toEqual(["/h/server-1/workspace/workspace-a"]);
+  });
+
+  it("invokes beforeNavigate synchronously at entry before touching settings return, layout, or route", () => {
+    const order: string[] = [];
+    const { deps } = createLastSelectionDeps(null);
+    const instrumentedDeps = {
+      ...deps,
+      beforeNavigate: () => order.push("beforeNavigate"),
+      clearSettingsSidebarReturn: () => order.push("clearSettingsSidebarReturn"),
+      revealWorkspace: () => order.push("revealWorkspace"),
+      rememberLastWorkspace: () => order.push("rememberLastWorkspace"),
+      navigateToRoute: () => order.push("navigateToRoute"),
+    };
+
+    navigateToWorkspace({ serverId: "server-1", workspaceId: "workspace-a" }, instrumentedDeps);
+
+    expect(order).toEqual([
+      "beforeNavigate",
+      "clearSettingsSidebarReturn",
+      "revealWorkspace",
+      "rememberLastWorkspace",
+      "navigateToRoute",
+    ]);
   });
 });

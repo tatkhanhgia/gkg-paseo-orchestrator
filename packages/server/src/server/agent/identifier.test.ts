@@ -25,7 +25,7 @@ async function resolve(input: {
   retiredInternalIds?: string[];
 }) {
   const agentStorage = {
-    list: async () => input.stored ?? [],
+    listAll: async () => input.stored ?? [],
   } as unknown as AgentStorage;
   const live = input.live ?? [];
   const agentManager = {

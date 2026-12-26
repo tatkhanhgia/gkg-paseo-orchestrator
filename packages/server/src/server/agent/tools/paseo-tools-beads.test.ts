@@ -11,6 +11,10 @@ import { createPaseoToolCatalog } from "./paseo-tools.js";
 class BeadsAgentManagerFake {
   constructor(private readonly roleId: "lead" | "peer" | "supervisor" | null) {}
 
+  public getPluginTools(): [] {
+    return [];
+  }
+
   public getAgent(agentId: string): ManagedAgent | null {
     if (agentId !== "agent-caller") return null;
     return {

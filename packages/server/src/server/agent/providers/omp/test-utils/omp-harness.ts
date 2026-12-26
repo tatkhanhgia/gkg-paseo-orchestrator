@@ -26,7 +26,7 @@ import type {
   OmpRuntimeEvent,
   OmpSessionStats,
 } from "../rpc-types.js";
-import { FakeOmp } from "./fake-omp.js";
+import { FakeOmp, type FakeOmpBackgroundJob } from "./fake-omp.js";
 
 const CWD = "/tmp/paseo-omp-agent-test";
 
@@ -100,6 +100,20 @@ export class OmpHarness {
     this.omp.failNextSubagentSubscription("events", error);
   }
 
+  failEventFilter(error: Error): void {
+    this.omp.queueSessionSetup((session) => {
+      session.eventFilterError = error;
+    });
+  }
+
+  eventFilterRequests() {
+    return this.omp.latestSession().eventFilterRequests;
+  }
+
+  waitForEventFilters(count: number): Promise<void> {
+    return this.omp.latestSession().waitForEventFilters(count);
+  }
+
   async start(
     config: Partial<AgentSessionConfig> = {},
     paseoTools?: PaseoToolCatalog,
@@ -144,6 +158,7 @@ export class OmpHarness {
     modeId?: string;
     session?: string;
     argv: string[];
+    systemPrompt?: string;
   } {
     const launch = this.omp.recordedLaunches[0];
     if (!launch) throw new Error("OMP harness has not launched");
@@ -153,6 +168,7 @@ export class OmpHarness {
       modeId: launch.modeId,
       ...(launch.session ? { session: launch.session } : {}),
       argv: launch.argv,
+      systemPrompt: this.omp.recordedSystemPrompts[0],
     };
   }
 
@@ -285,6 +301,53 @@ export class OmpHarness {
     runtime.state = { ...runtime.state, ...providerState };
     runtime.finishTurn();
     return { completion: run };
+  }
+
+  async startPromptWithNonTerminalEnd(
+    input: string,
+    output: string,
+  ): Promise<{ completion: Promise<unknown> }> {
+    const session = this.requireSession();
+    const promptStarted = this.omp.latestSession().nextPrompt();
+    const completion = session.run(input);
+    await promptStarted;
+    const runtime = this.omp.latestSession();
+    runtime.beginTurn();
+    runtime.acceptPrompt(input, "user-1");
+    runtime.streamAssistantText(output);
+    runtime.state = { ...runtime.state, isStreaming: true, isCompacting: false };
+    runtime.finishTurn(undefined, { isTerminal: false });
+    return { completion };
+  }
+
+  async startAcceptedPrompt(input: string): Promise<{ outcome: Promise<string> }> {
+    const session = this.requireSession();
+    const promptStarted = this.omp.latestSession().nextPrompt();
+    const outcome = session.run(input).then(
+      () => "resolved",
+      (error: unknown) => String(error),
+    );
+    await promptStarted;
+    const runtime = this.omp.latestSession();
+    runtime.beginTurn();
+    runtime.acceptPrompt(input, "user-1");
+    return { outcome };
+  }
+
+  startUnansweredPrompt(input: string): Promise<unknown> {
+    return this.requireSession().run(input);
+  }
+
+  async startPromptWithoutFinalResponse(input: string): Promise<{ completion: Promise<unknown> }> {
+    const session = this.requireSession();
+    const promptStarted = this.omp.latestSession().nextPrompt();
+    const completion = session.run(input);
+    await promptStarted;
+    const runtime = this.omp.latestSession();
+    runtime.beginTurn();
+    runtime.acceptPrompt(input, "user-1");
+    runtime.emit({ type: "agent_end", messages: [] });
+    return { completion };
   }
 
   waitForProviderStateChecks(count: number): Promise<void> {
@@ -471,6 +534,16 @@ export class OmpHarness {
     return this.events.map((event) => event.type);
   }
 
+  acceptFastOnNextRuntime(): void {
+    this.omp.queueSessionSetup((runtime) => {
+      runtime.fastModeResult = { enabled: true, active: true };
+    });
+  }
+
+  optionsChanges(): Record<string, unknown>[] {
+    return this.events.flatMap((event) => (event.type === "options_changed" ? [event.patch] : []));
+  }
+
   async history(): Promise<AgentTimelineItem[]> {
     const items: AgentTimelineItem[] = [];
     for await (const event of this.requireSession().streamHistory()) {
@@ -533,6 +606,29 @@ export class OmpHarness {
 
   runtimeSessions() {
     return this.omp.allSessions();
+  }
+
+  // Starts a turn whose model loop stops while these jobs run, so the turn waits on them.
+  async startTurnWaitingOnJobs(input: string, jobs: FakeOmpBackgroundJob[]): Promise<void> {
+    await this.requireStartTurn(input);
+    const runtime = this.omp.latestSession();
+    runtime.beginTurn();
+    runtime.acceptPrompt(input, "user-1");
+    runtime.streamAssistantText("Started the background job.");
+    runtime.pauseForBackgroundJobs(jobs);
+    await waitForImmediate();
+  }
+
+  publishBackgroundJobs(jobs: FakeOmpBackgroundJob[]): void {
+    this.omp.latestSession().publishBackgroundJobs(jobs);
+  }
+
+  stopBackgroundWork(id: string): Promise<void> {
+    return this.requireSession().stopBackgroundWork(id);
+  }
+
+  backgroundWorkUpdates() {
+    return this.events.flatMap((event) => (event.type === "background_work" ? [event.items] : []));
   }
 
   processExit(error: string): void {

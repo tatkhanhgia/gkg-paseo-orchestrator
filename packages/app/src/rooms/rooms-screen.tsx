@@ -11,7 +11,12 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ChatMessage, ChatRoomDetail } from "@getpaseo/protocol/chat/types";
 import { router } from "expo-router";
-import { MessageSquare, Plus, Reply, Trash2, UserRound, X } from "lucide-react-native";
+import MessageSquare from "lucide-react-native/icons/message-square";
+import Plus from "lucide-react-native/icons/plus";
+import Reply from "lucide-react-native/icons/reply";
+import Trash2 from "lucide-react-native/icons/trash";
+import UserRound from "lucide-react-native/icons/user-round";
+import X from "lucide-react-native/icons/x";
 import { Pressable, ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { BackHeader } from "@/components/headers/back-header";
@@ -32,6 +37,7 @@ import type { MessagePayload } from "@/composer/types";
 import type { ComposerAttachment } from "@/attachments/types";
 import { useAggregatedAgents, type AggregatedAgent } from "@/hooks/use-aggregated-agents";
 import { useWorkspace } from "@/stores/session-store-hooks";
+import { useAppSettings } from "@/hooks/use-settings";
 import type { Theme } from "@/styles/theme";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -414,7 +420,7 @@ function RoomDetail({
     () => (
       <Button
         variant="outline"
-        size="xs"
+        size="sm"
         leftIcon={Trash2}
         onPress={handleDelete}
         loading={deleteMutation.isPending}
@@ -593,7 +599,7 @@ function RoomMessageRow({
               <Text style={styles.messageTime}>{formatMessageTime(message.createdAt)}</Text>
               <Button
                 variant="ghost"
-                size="xs"
+                size="sm"
                 leftIcon={Reply}
                 onPress={handleReply}
                 style={styles.replyButton}
@@ -616,7 +622,7 @@ function RoomMessageRow({
           </Text>
           <Button
             variant="ghost"
-            size="xs"
+            size="sm"
             leftIcon={Reply}
             onPress={handleReply}
             style={styles.replyButton}
@@ -644,6 +650,7 @@ function RoomComposer({
 }) {
   const queryClient = useQueryClient();
   const inputRef = useRef<MessageInputRef>(null);
+  const { settings: appSettings } = useAppSettings();
   const restoreInputFocusRef = useRef(false);
   const roomsQuery = useRoomsQuery(serverId);
   const { agents } = useAggregatedAgents();
@@ -752,7 +759,7 @@ function RoomComposer({
           </Text>
           <Button
             variant="ghost"
-            size="xs"
+            size="sm"
             leftIcon={X}
             onPress={handleCancelReply}
             accessibilityLabel="Cancel reply"
@@ -786,6 +793,7 @@ function RoomComposer({
           client={roomsQuery.client}
           cwd=""
           defaultSendBehavior="interrupt"
+          sendShortcut={appSettings.sendShortcut}
           isAgentRunning={false}
           inputMode="room"
           textReplacement={textReplacement}

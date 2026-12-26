@@ -12,7 +12,8 @@ import type {
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { SettingsTextAreaCard } from "@/components/settings-textarea";
+import { SettingsCard } from "@/components/settings";
+import { FormTextInput } from "@/components/ui/form-field";
 import { SettingsGroup } from "@/components/settings/headings/settings-group";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useToast } from "@/contexts/toast-context";
@@ -216,13 +217,18 @@ function WorkspaceProtocolEditor({
             description={t("settings.project.workspaceProtocol.writeFailedDescription")}
           />
         ) : null}
-        <SettingsTextAreaCard
-          testID="workspace-protocol-input"
-          accessibilityLabel={t("settings.project.workspaceProtocol.editorAccessibility")}
-          value={content}
-          onChangeText={setContent}
-          style={styles.editor}
-        />
+        <SettingsCard>
+          <FormTextInput
+            appearance="flush"
+            multiline
+            monospace
+            testID="workspace-protocol-input"
+            accessibilityLabel={t("settings.project.workspaceProtocol.editorAccessibility")}
+            initialValue={content}
+            onChangeText={setContent}
+            style={styles.editor}
+          />
+        </SettingsCard>
         <View style={styles.footer}>
           <Text style={styles.path} numberOfLines={1}>
             {snapshot.path}
@@ -308,7 +314,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   editor: {
     minHeight: 280,
-    fontFamily: theme.fontFamily.mono,
   },
   footer: {
     flexDirection: "row",

@@ -1,3 +1,4 @@
+import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { UserComposerAttachment } from "@/attachments/types";
 import type { DraftAgentControlsProps } from "@/composer/agent-controls";
 import type { UseAgentFormStateResult } from "@/hooks/use-agent-form-state";
@@ -21,10 +22,15 @@ export function resolveDraftKey(input: {
 
 export function buildDraftAgentControls(input: {
   formState: UseAgentFormStateResult;
-  features?: DraftAgentControlsProps["features"];
-  onSetFeature?: DraftAgentControlsProps["onSetFeature"];
+  effectiveModelId: string;
+  optionControls?: DraftAgentControlsProps["optionControls"];
+  options: DraftAgentControlsProps["options"];
+  onSetOption: DraftAgentControlsProps["onSetOption"];
   onApplyAgentProfile: DraftAgentControlsProps["onApplyAgentProfile"];
   onDropdownClose?: DraftAgentControlsProps["onDropdownClose"];
+  context: NonNullable<DraftAgentControlsProps["context"]>;
+  metadata: Record<string, JsonValue>;
+  onSetMetadata: (patch: Record<string, JsonValue>) => void;
   roleOptions?: DraftAgentControlsProps["roleOptions"];
   selectedRole?: PaseoRoleId | null;
   onSelectRole?: (roleId: PaseoRoleId) => void;
@@ -32,10 +38,14 @@ export function buildDraftAgentControls(input: {
 }): DraftAgentControlsProps {
   const {
     formState,
-    features,
-    onSetFeature,
+    optionControls,
+    options,
+    onSetOption,
     onApplyAgentProfile,
     onDropdownClose,
+    context,
+    metadata,
+    onSetMetadata,
     roleOptions,
     selectedRole,
     onSelectRole,
@@ -50,6 +60,7 @@ export function buildDraftAgentControls(input: {
     modeLockReason,
     models: formState.availableModels,
     selectedModel: formState.selectedModel,
+    effectiveModelId: input.effectiveModelId,
     onSelectModel: formState.setModelFromUser,
     isModelLoading: formState.isModelLoading,
     modelSelectorProviders: formState.modelSelectorProviders,
@@ -59,13 +70,17 @@ export function buildDraftAgentControls(input: {
     selectedThinkingOptionId: formState.selectedThinkingOptionId,
     onSelectThinkingOption: formState.setThinkingOptionFromUser,
     onApplyAgentProfile,
-    features,
-    onSetFeature,
+    optionControls,
+    options,
+    onSetOption,
     onDropdownClose,
     onModelSelectorOpen: formState.refetchProviderModelsIfStale,
     onRetryModelProvider: formState.refreshProviderModels,
     isRetryingModelProvider: formState.isProviderModelsRefreshing,
     modelSelectorServerId: formState.selectedServerId,
+    context,
+    metadata,
+    onSetMetadata,
     roleOptions,
     selectedRole: selectedRole ?? null,
     onSelectRole,

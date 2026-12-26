@@ -35,7 +35,7 @@ export function resolveConfiguredClaudeModel(model: AgentModelDefinition): Agent
       ? { ...model, thinkingOptions: manifestModel.thinkingOptions }
       : model;
   }
-  return { ...model, thinkingOptions: getClaudeCustomModelThinkingOptions() };
+  return { ...model, thinkingOptions: getClaudeCustomModelThinkingOptions(model.id) };
 }
 
 export function findClaudeModel(
@@ -83,7 +83,7 @@ export async function getClaudeModelsWithSettings(
     const manifestModel = getClaudeModels(claudeCodeVersion).find(
       (candidate) => candidate.id === model.id,
     );
-    models.push({ ...manifestModel, ...model });
+    models.push(resolveConfiguredClaudeModel({ ...manifestModel, ...model }));
   }
 
   return models;

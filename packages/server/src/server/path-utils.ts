@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { isAbsolute, posix, resolve, win32 } from "node:path";
+import { posix, resolve, win32 } from "node:path";
 import { isRealpathInsideRoot } from "../utils/path.js";
 
 export function assertAbsolutePath(cwd: string): void {
@@ -8,26 +8,51 @@ export function assertAbsolutePath(cwd: string): void {
   }
 }
 
-function hasHomePrefix(value: string): boolean {
-  return value === "~" || value.startsWith("~/");
+function hasHomePrefix(value: string, platform: NodeJS.Platform = process.platform): boolean {
+  return (
+    value === "~" || value.startsWith("~/") || (platform === "win32" && value.startsWith("~\\"))
+  );
 }
 
-export function expandUserPath(value: string): string {
-  const trimmed = value.trim();
-  if (hasHomePrefix(trimmed)) {
-    return resolve(homedir(), trimmed.slice(2));
+export function expandUserPath(value: string, options?: { platform?: NodeJS.Platform }): string {
+  return resolvePathFromBase(".", value.trim(), options);
+}
+
+// A directory listing can supply an exact filename, including leading or trailing whitespace.
+export function resolvePathFromBase(
+  baseCwd: string,
+  requestedPath: string,
+  options?: { platform?: NodeJS.Platform },
+): string {
+  const platform = options?.platform ?? process.platform;
+  if (hasHomePrefix(requestedPath, platform)) {
+    const relative =
+      platform === "win32" && requestedPath.startsWith("~\\")
+        ? requestedPath.slice(2).replace(/\\/g, "/")
+        : requestedPath.slice(2);
+    return resolve(homedir(), relative);
   }
-  return resolve(trimmed);
+  return resolve(baseCwd, requestedPath);
 }
 
-export function resolvePathFromBase(baseCwd: string, requestedPath: string): string {
-  const trimmed = requestedPath.trim();
-  if (hasHomePrefix(trimmed) || isAbsolute(trimmed)) {
-    return expandUserPath(trimmed);
-  }
-  return resolve(baseCwd, trimmed);
-}
+export function isSameOrDescendantPath(
+  basePath: string,
+  candidatePath: string,
+  options?: { platform?: NodeJS.Platform },
+): boolean {
+  // Without an explicit platform the paths belong to this host, so filesystem aliases count.
+  if (options?.platform === undefined) return isRealpathInsideRoot(basePath, candidatePath);
+  const isWindowsPath = options.platform === "win32";
+  const normalize = (value: string): string => {
+    if (isWindowsPath) {
+      return value.replace(/\\/g, "/").replace(/\/$/, "").toLowerCase();
+    }
+    return value.replace(/\/$/, "");
+  };
+  const normalizedBase = normalize(basePath);
+  const normalizedCandidate = normalize(candidatePath);
 
-export function isSameOrDescendantPath(basePath: string, candidatePath: string): boolean {
-  return isRealpathInsideRoot(basePath, candidatePath);
+  return (
+    normalizedCandidate === normalizedBase || normalizedCandidate.startsWith(normalizedBase + "/")
+  );
 }

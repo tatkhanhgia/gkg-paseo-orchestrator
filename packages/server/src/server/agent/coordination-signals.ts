@@ -26,7 +26,7 @@ type CoordinationAgentManager = Pick<
 
 export interface CoordinationSignalDependencies {
   agentManager: CoordinationAgentManager;
-  agentStorage: Pick<AgentStorage, "get" | "upsert" | "list">;
+  agentStorage: Pick<AgentStorage, "get" | "upsert" | "listAll">;
   sendAtSafeBoundary: (agentId: string, message: string) => Promise<void>;
   logger: Logger;
 }

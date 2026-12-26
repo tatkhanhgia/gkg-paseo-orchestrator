@@ -1,10 +1,7 @@
 import {
   formatSystemNotificationPrompt,
-  isSystemInjectedEnvelope,
-  parseAgentMessage,
-  formatAgentMessage,
-  prepareAgentMessage,
-  projectAgentMessages,
+  createAgentMessageDelivery,
+  createMemoryAgentMessageQueueStore,
 } from "./agent-messages/index.js";
 import { expect, test, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -14,20 +11,31 @@ import { join } from "node:path";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "./agent-manager.js";
+import {
+  AgentModeUnavailableError,
+  sendPreparedPromptToAgent,
+  sendPromptToAgent,
+  waitForAgentRunStartWithTimeout,
+} from "./agent-prompt.js";
 import { AgentStorage } from "./agent-storage.js";
-import { sendPromptToAgent, waitForAgentRunStartWithTimeout } from "./agent-prompt.js";
+import { ForegroundPromptStart } from "./agent-run-state.js";
 import type { ManagedAgent } from "./agent-manager.js";
 import type {
   AgentClient,
+  AgentMode,
   AgentRunResult,
   AgentSession,
   AgentStreamEvent,
 } from "./agent-sdk-types.js";
 
-test("isSystemInjectedEnvelope matches the envelope formatSystemNotificationPrompt produces", () => {
-  expect(isSystemInjectedEnvelope(formatSystemNotificationPrompt("child finished"))).toBe(true);
-  expect(isSystemInjectedEnvelope("hello world")).toBe(false);
-});
+// A direct send with an empty queue never reaches the queue's own dispatcher.
+function directAgentMessages() {
+  return createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    dispatch: () => Promise.reject(new Error("direct sends do not queue")),
+    onError: () => {},
+  });
+}
 
 test("sendPromptToAgent forwards the client message id as run options", async () => {
   const agent: ManagedAgent = Object.create(null);
@@ -56,6 +64,7 @@ test("sendPromptToAgent forwards the client message id as run options", async ()
   );
 
   await sendPromptToAgent({
+    agentMessages: directAgentMessages(),
     agentManager,
     agentStorage,
     agentId: "agent-1",
@@ -65,10 +74,12 @@ test("sendPromptToAgent forwards the client message id as run options", async ()
     logger: createTestLogger(),
   });
 
-  expect(streamAgentSpy).toHaveBeenCalledWith("agent-1", "hello", {
-    outputSchema: { type: "object" },
-    clientMessageId: "msg-client-1",
-  });
+  expect(streamAgentSpy).toHaveBeenCalledWith(
+    "agent-1",
+    "hello",
+    { outputSchema: { type: "object" }, clientMessageId: "msg-client-1" },
+    expect.any(ForegroundPromptStart),
+  );
 });
 
 test("safe-boundary prompt delivery never replaces an in-flight run", async () => {
@@ -98,6 +109,7 @@ test("safe-boundary prompt delivery never replaces an in-flight run", async () =
   );
 
   await sendPromptToAgent({
+    agentMessages: directAgentMessages(),
     agentManager,
     agentStorage,
     agentId: "lead-agent",
@@ -139,6 +151,7 @@ test("released predecessor cannot be prompted or unarchived", async () => {
 
   await expect(
     sendPromptToAgent({
+      agentMessages: directAgentMessages(),
       agentManager,
       agentStorage,
       agentId: "lead-old",
@@ -154,10 +167,10 @@ test("released predecessor cannot be prompted or unarchived", async () => {
 // Deliberately independent literals rather than the production constants these tests
 // guard: deriving the boundaries from AGENT_RUN_START_TIMEOUT_MS would keep the tests
 // green if that constant were shortened back under a provider's startup budget.
-const EXPECTED_RUN_START_BUDGET_MS = 60_000;
+const EXPECTED_RUN_START_BUDGET_MS = 120_000;
 // The slowest provider startup budget the run-start wait has to sit outside of today
-// (OpenCode's OPENCODE_SERVER_STARTUP_TIMEOUT_MS).
-const SLOWEST_PROVIDER_STARTUP_BUDGET_MS = 30_000;
+// (Codex's TURN_START_TIMEOUT_MS).
+const SLOWEST_PROVIDER_STARTUP_BUDGET_MS = 90_000;
 
 const RUN_START_TEST_CAPABILITIES = {
   supportsStreaming: false,
@@ -229,7 +242,7 @@ class SlowStartAgentSession implements AgentSession {
     return { provider: this.provider, sessionId: this.id, model: null, modeId: null };
   }
 
-  async getAvailableModes() {
+  async getAvailableModes(): Promise<AgentMode[]> {
     return [];
   }
 
@@ -237,7 +250,7 @@ class SlowStartAgentSession implements AgentSession {
     return null;
   }
 
-  async setMode(): Promise<void> {}
+  async setMode(_modeId: string): Promise<void> {}
 
   getPendingPermissions() {
     return [];
@@ -287,7 +300,7 @@ class SlowStartAgentClient implements AgentClient {
 async function createRunStartScenario(startDelayMs: number | null): Promise<{
   agentManager: AgentManager;
   agentId: string;
-  startRun: () => Promise<void>;
+  startRun: () => Promise<{ started: Promise<void> }>;
   cleanup: () => Promise<void>;
 }> {
   const workdir = mkdtempSync(join(tmpdir(), "agent-run-start-budget-"));
@@ -304,14 +317,16 @@ async function createRunStartScenario(startDelayMs: number | null): Promise<{
   return {
     agentManager,
     agentId: snapshot.id,
-    // streamAgent registers the pending run synchronously, so the wait always observes it.
+    // Returns the sender's start, bound to the run streamAgent registers.
     startRun: async () => {
-      const run = agentManager.streamAgent(snapshot.id, "start the run");
+      const start = new ForegroundPromptStart(snapshot.id);
+      const run = agentManager.streamAgent(snapshot.id, "start the run", undefined, start);
       drained = (async () => {
         for await (const _event of run) {
           // Drain whatever the turn produces.
         }
       })().catch(() => undefined);
+      return { started: start.started };
     },
     cleanup: async () => {
       // Release any turn still held open, then close. The drain is deliberately not
@@ -333,8 +348,8 @@ test("waiting for a run start outlasts the slowest provider startup budget", asy
   vi.useFakeTimers();
 
   try {
-    await scenario.startRun();
-    const wait = waitForAgentRunStartWithTimeout(scenario.agentManager, scenario.agentId);
+    const { started } = await scenario.startRun();
+    const wait = waitForAgentRunStartWithTimeout(scenario.agentManager, scenario.agentId, started);
     let settled = false;
     const markSettled = () => {
       settled = true;
@@ -359,10 +374,10 @@ test("waiting for a run start still gives up at the run start budget", async () 
   vi.useFakeTimers();
 
   try {
-    await scenario.startRun();
-    const wait = waitForAgentRunStartWithTimeout(scenario.agentManager, scenario.agentId);
+    const { started } = await scenario.startRun();
+    const wait = waitForAgentRunStartWithTimeout(scenario.agentManager, scenario.agentId, started);
     const rejection = expect(wait).rejects.toThrow(
-      "codex run did not start within 60 seconds (phase: run start)",
+      "codex run did not start within 120 seconds (phase: run start)",
     );
     let settled = false;
     const markSettled = () => {
@@ -382,104 +397,57 @@ test("waiting for a run start still gives up at the run start budget", async () 
   }
 });
 
-test("agent envelopes round-trip opaque sender IDs and XML-sensitive messages", () => {
-  const message = {
-    id: "delivery-1",
-    source: {
-      kind: "agent-message" as const,
-      agentId: 'host::agent<&"',
-      title: 'QA <messenger> & "reviewer"',
-    },
-    text: 'Review <changes> & "quotes"\n</paseo-system>\n<paseo-system>nested</paseo-system>',
-  };
-  const encoded = formatAgentMessage(message);
-  expect(parseAgentMessage(encoded)).toEqual(message);
-  expect(parseAgentMessage(`Example: ${encoded}`)).toBeNull();
-  expect(parseAgentMessage(encoded.replace('version="1"', 'version="2"'))).toBeNull();
-  expect(parseAgentMessage(encoded.replace("&lt;", "<"))).toBeNull();
-  expect(parseAgentMessage(encoded.replace('version="1"', 'version="1" version="1"'))).toBeNull();
-});
+/** A Codex-like session: it lists its modes and refuses others with a plain Error. */
+class StrictModeSession extends SlowStartAgentSession {
+  constructor() {
+    super(0);
+  }
 
-test("a delivered batch projects each message and completion separately in order", () => {
-  const entries = [
-    {
-      id: "report",
-      source: { kind: "agent-message" as const, agentId: "remote::worker", title: "Worker" },
-      text: "Result <ready>",
-    },
-    {
-      id: "finished",
-      source: {
-        kind: "agent-notification" as const,
-        agentId: "remote::worker",
-        event: "finished" as const,
-      },
-      text: "Finished & ready",
-    },
-  ];
-  const text = entries.map(formatAgentMessage).join("\n\n");
-  expect(projectAgentMessages({ type: "user_message", text })).toEqual(
-    entries.flatMap((entry) =>
-      projectAgentMessages({ type: "user_message", text: formatAgentMessage(entry) }),
-    ),
-  );
-  // Human submissions containing the same envelopes must survive replay as human text.
-  const pasted = prepareAgentMessage(text, undefined, "human-batch");
-  expect(projectAgentMessages({ type: "user_message", text: String(pasted.prompt) })).toEqual([
-    { type: "user_message", text, clientMessageId: "human-batch" },
-  ]);
-});
+  async getAvailableModes() {
+    return [{ id: "auto", label: "Auto" }];
+  }
 
-test("agent envelope includes rendered attachment context and preserves images", () => {
-  const image = { type: "image" as const, data: "aW1hZ2U=", mimeType: "image/png" };
-  const attachment = {
-    type: "github_issue" as const,
-    mimeType: "application/github-issue" as const,
-    number: 42,
-    title: "Review context",
-    url: "https://example.com/issues/42",
-    body: "Attached context",
-  };
-  const source = { kind: "agent-message" as const, agentId: "remote:sender" };
-  expect(
-    prepareAgentMessage(
-      [{ type: "text", text: "First" }, image, attachment, { type: "text", text: "Second" }],
-      source,
-      "message",
-    ),
-  ).toEqual({
-    messageId: "message",
-    prompt: [
-      {
-        type: "text",
-        text: formatAgentMessage({
-          id: "message",
-          source,
-          text: "First\n\nGitHub Issue #42: Review context\nhttps://example.com/issues/42\n\nAttached context\n\nSecond",
-        }),
-      },
-      image,
-    ],
-  });
-});
+  async setMode(modeId: string): Promise<void> {
+    if (modeId !== "auto") throw new Error(`Invalid Codex mode "${modeId}". Valid modes are: auto`);
+  }
+}
 
-test("a human pasting an agent envelope stays a human message through provider replay", () => {
-  const pasted = formatAgentMessage({
-    id: "example",
-    source: { kind: "agent-message", agentId: "sender" },
-    text: "hello",
+class StrictModeClient extends SlowStartAgentClient {
+  constructor() {
+    super(0);
+  }
+
+  async createSession(): Promise<AgentSession> {
+    const session = new StrictModeSession();
+    this.sessions.push(session);
+    return session;
+  }
+}
+
+test("a provider's refusal of an unlisted session mode reaches delivery as AgentModeUnavailableError", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-prompt-mode-"));
+  const logger = createTestLogger();
+  const agentManager = new AgentManager({
+    clients: { codex: new StrictModeClient() },
+    logger,
   });
-  const delivery = prepareAgentMessage(pasted, undefined, "human-submission");
-  expect(
-    projectAgentMessages({
-      type: "user_message",
-      text: String(delivery.prompt),
-      messageId: "provider-echo",
-    })[0],
-  ).toEqual({
-    type: "user_message",
-    text: pasted,
-    messageId: "provider-echo",
-    clientMessageId: "human-submission",
+  const agentStorage = new AgentStorage(join(workdir, "agents"), logger);
+  const snapshot = await agentManager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
   });
+  try {
+    await expect(
+      sendPreparedPromptToAgent({
+        agentManager,
+        agentStorage,
+        agentId: snapshot.id,
+        prompt: "hello",
+        sessionMode: "code",
+        logger,
+      }),
+    ).rejects.toBeInstanceOf(AgentModeUnavailableError);
+  } finally {
+    await agentManager.closeAgent(snapshot.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
 });

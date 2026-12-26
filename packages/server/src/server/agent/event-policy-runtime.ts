@@ -19,7 +19,7 @@ export interface EventPolicyRuntimeDependencies extends Omit<
   "agentManager" | "agentStorage"
 > {
   agentManager: EventPolicyAgentManager;
-  agentStorage: Pick<AgentStorage, "get" | "upsert" | "list">;
+  agentStorage: Pick<AgentStorage, "get" | "upsert" | "listAll">;
   logger: Logger;
 }
 

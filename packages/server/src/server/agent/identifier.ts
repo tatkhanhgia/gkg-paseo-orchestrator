@@ -1,6 +1,8 @@
 import type { AgentManager } from "./agent-manager.js";
 import type { AgentStorage } from "./agent-storage.js";
 
+const FULL_AGENT_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 export interface ResolveAgentIdentifierInput {
   identifier: string;
   agentManager: AgentManager;
@@ -26,7 +28,15 @@ export async function resolveAgentIdentifier(
     return { ok: true, agentId: trimmed };
   }
 
-  const stored = await input.agentStorage.list();
+  // A complete agent ID names one agent. When none has it, no prefix or
+  // title answers for it, so a command never acts on a different agent.
+  if (FULL_AGENT_ID_PATTERN.test(trimmed)) {
+    const record = await input.agentStorage.get(trimmed);
+    if (record && !record.internal) return { ok: true, agentId: trimmed };
+    return { ok: false, notFound: true, error: `Agent not found: ${trimmed}` };
+  }
+
+  const stored = await input.agentStorage.listAll();
   const storedRecords = stored.filter((record) => !record.internal);
   const knownIds = new Set(storedRecords.map((record) => record.id));
   for (const agent of input.agentManager.listAgents()) {

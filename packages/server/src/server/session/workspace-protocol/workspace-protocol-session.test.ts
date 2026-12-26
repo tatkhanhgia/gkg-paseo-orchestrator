@@ -60,7 +60,7 @@ function makeSession(
   const session = new WorkspaceProtocolSession({
     host: { emit: (message) => emitted.push(message) },
     projectRegistry: { list: async () => records },
-    workspaceRegistry: { list: async () => workspaceRecords },
+    workspaceRegistry: { listAll: async () => workspaceRecords },
     logger: pino({ level: "silent" }),
   });
   return { session, emitted };

@@ -664,7 +664,9 @@ test("archiving a worktree shuts down terminals and removes its final workspace 
       },
     }),
   );
-  execSync("git add paseo.json", { cwd: repoRoot, stdio: "pipe" });
+  // Archive keeps a worktree with uncommitted files, so the terminal's output must be ignored.
+  writeFileSync(path.join(repoRoot, ".gitignore"), "dev-terminal.txt\n");
+  execSync("git add paseo.json .gitignore", { cwd: repoRoot, stdio: "pipe" });
   execSync("git -c commit.gpgsign=false commit -m 'add worktree terminal + teardown'", {
     cwd: repoRoot,
     stdio: "pipe",

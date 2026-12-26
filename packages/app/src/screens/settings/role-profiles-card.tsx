@@ -1,5 +1,9 @@
 import equal from "fast-deep-equal";
-import { ChevronDown, ChevronRight, LockKeyhole, RotateCcw, Save } from "lucide-react-native";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import LockKeyhole from "lucide-react-native/icons/lock-keyhole";
+import RotateCcw from "lucide-react-native/icons/rotate-ccw";
+import Save from "lucide-react-native/icons/save";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -10,12 +14,12 @@ import type {
   RoleProfilePreferencesMap,
 } from "@getpaseo/protocol/role-profile";
 
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useRoleProfiles } from "@/hooks/use-role-profiles";
-import { settingsStyles } from "@/styles/settings";
 import type { Theme } from "@/styles/theme";
 
 const ThemedLockKeyhole = withUnistyles(LockKeyhole);
@@ -153,7 +157,7 @@ function ProfileEditor({
   );
 
   return (
-    <View style={styles.editorBody}>
+    <View>
       <View style={styles.lockedBlock}>
         <View style={styles.lockedTitleRow}>
           <ThemedLockKeyhole size={15} uniProps={mutedIconMapping} />
@@ -259,16 +263,12 @@ export function RoleProfilesCard({ serverId }: { serverId: string }) {
 
   if (!roleProfiles.supported) {
     return (
-      <View style={settingsStyles.card} testID="host-role-profiles-update-required">
-        <View style={settingsStyles.row}>
-          <View style={settingsStyles.rowContent}>
-            <Text style={settingsStyles.rowTitle}>Role profiles</Text>
-            <Text style={settingsStyles.rowHint}>
-              Update this daemon to configure Lead, Peer, and Supervisor profiles.
-            </Text>
-          </View>
-        </View>
-      </View>
+      <SettingsCard testID="host-role-profiles-update-required">
+        <SettingsRow
+          label="Role profiles"
+          hint="Update this daemon to configure Lead, Peer, and Supervisor profiles."
+        />
+      </SettingsCard>
     );
   }
 
@@ -290,15 +290,11 @@ export function RoleProfilesCard({ serverId }: { serverId: string }) {
   }
 
   return (
-    <View style={settingsStyles.card} testID="host-role-profiles-card">
-      <View style={styles.header}>
-        <View style={styles.headerCopy}>
-          <Text style={settingsStyles.rowTitle}>Role profiles</Text>
-          <Text style={settingsStyles.rowHint}>
-            Narrow tools and skills without editing the Foundation contract. Configure launch
-            routing under Agent profiles.
-          </Text>
-        </View>
+    <SettingsCard testID="host-role-profiles-card">
+      <SettingsRow
+        label="Role profiles"
+        hint="Narrow tools and skills without editing the Foundation contract. Configure launch routing under Agent profiles."
+      >
         <View style={styles.headerActions}>
           <Button
             variant="ghost"
@@ -322,7 +318,7 @@ export function RoleProfilesCard({ serverId }: { serverId: string }) {
             Save
           </Button>
         </View>
-      </View>
+      </SettingsRow>
       <View style={styles.roleTabs}>
         <SegmentedControl
           options={roleOptions}
@@ -338,28 +334,16 @@ export function RoleProfilesCard({ serverId }: { serverId: string }) {
           <Text style={styles.errorText}>{error}</Text>
         </View>
       ) : null}
-    </View>
+    </SettingsCard>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: theme.spacing[3],
-    paddingHorizontal: theme.spacing[4],
-    paddingVertical: theme.spacing[4],
-  },
-  headerCopy: { flex: 1 },
   headerActions: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   roleTabs: {
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
     paddingHorizontal: theme.spacing[4],
     paddingVertical: theme.spacing[3],
   },
-  editorBody: { borderTopWidth: 1, borderTopColor: theme.colors.border },
   lockedBlock: {
     paddingHorizontal: theme.spacing[4],
     paddingVertical: theme.spacing[4],
@@ -398,10 +382,9 @@ const styles = StyleSheet.create((theme) => ({
   disclosureHeader: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
     minHeight: 30,
   },
-  disclosureTitle: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  disclosureTitle: { flex: 1, flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
   groupTitle: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
@@ -423,7 +406,6 @@ const styles = StyleSheet.create((theme) => ({
     minHeight: 42,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
     gap: theme.spacing[3],
@@ -464,8 +446,6 @@ const styles = StyleSheet.create((theme) => ({
   stateBlock: { padding: theme.spacing[4] },
   stateText: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   errorBlock: {
-    borderTopWidth: 1,
-    borderTopColor: theme.colors.border,
     paddingHorizontal: theme.spacing[4],
     paddingVertical: theme.spacing[3],
   },

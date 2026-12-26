@@ -9,7 +9,7 @@ order: 50
 
 Conductor 是一款专有的 macOS 应用，用于在并行的 Git worktree 和托管的云端工作区中运行 Claude Code、Codex、Cursor 和 OpenCode。
 
-Paseo 是一个开源的 Agent 式开发环境。你可以在各自独立的 worktree 中并行运行多个 Agent，编辑文件，审查 diff 和拉取请求，并用终端和内置的桌面浏览器测试你的应用。它以 Apache-2.0 许可提供桌面端、移动端、Web 和 CLI。
+Paseo 是一个开源的 Agent 式开发环境。你可以在各自独立的 worktree 中并行运行多个 Agent，编辑文件，审查 diff 和拉取请求，并用终端和内置的桌面浏览器测试你的应用。它以 AGPL-3.0 许可提供桌面端、移动端、Web 和 CLI。
 
 ![Paseo 桌面端和移动端应用](/hero-mockup.png)
 
@@ -17,7 +17,7 @@ Paseo 是一个开源的 Agent 式开发环境。你可以在各自独立的 wor
 
 Conductor 在 macOS 上免费提供本地工作区。它的托管云端工作区、API、协作功能以及即将推出的移动应用包含在每月 50 美元的 Pro 套餐中。
 
-Conductor 完成了 2200 万美元的 A 轮融资，并且是专有软件。Paseo 是独立项目，采用 Apache 2.0 许可，支持 macOS、Linux、Windows、iOS 和 Android，并且可以连接到你掌控的机器。
+Conductor 完成了 2200 万美元的 A 轮融资，并且是专有软件。Paseo 是独立项目，采用 AGPL-3.0 许可，支持 macOS、Linux、Windows、iOS 和 Android，并且可以连接到你掌控的机器。
 
 ## 架构 {#architecture}
 
@@ -81,7 +81,7 @@ Paseo 支持本地的语音转文字和文字转语音。Conductor 目前没有�
 
 |                                | Paseo                                                                              | Conductor                            |
 | ------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------ |
-| 许可证                         | 开源（Apache-2.0）                                                                 | 闭源                                 |
+| 许可证                         | 开源（AGPL-3.0）                                                                   | 闭源                                 |
 | 需要账号                       | 否                                                                                 | 是                                   |
 | 桌面应用                       | 是（一键安装，内置 daemon）                                                        | 是（仅 macOS）                       |
 | 移动应用                       | 是（原生，与桌面端功能一致）                                                       | Pro 套餐下即将推出                   |

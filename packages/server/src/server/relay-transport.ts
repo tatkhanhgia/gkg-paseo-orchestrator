@@ -2,6 +2,7 @@
 import { WebSocket } from "ws";
 import type pino from "pino";
 import { buildRelayWebSocketUrl } from "@getpaseo/protocol/daemon-endpoints";
+import { webSocketProxyAgent } from "./network/index.js";
 import type { ExternalSocketMetadata } from "./websocket-server.js";
 
 export interface RelayTransportOptions {
@@ -56,7 +57,7 @@ const RELAY_WEBSOCKET_OPTIONS = {
 } as const;
 
 function createDefaultRelayWebSocket(url: string): RelayWebSocketLike {
-  return new WebSocket(url, RELAY_WEBSOCKET_OPTIONS);
+  return new WebSocket(url, { ...RELAY_WEBSOCKET_OPTIONS, agent: webSocketProxyAgent(url) });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -198,7 +199,7 @@ export function startRelayTransport({
         if (controlWs !== socket) return;
         if (controlConnected) return;
         relayLogger.warn(
-          { url, connectionId, waitedMs: CONTROL_READY_TIMEOUT_MS },
+          { connectionId, waitedMs: CONTROL_READY_TIMEOUT_MS },
           "relay_control_ready_timeout_terminating",
         );
         try {
@@ -220,7 +221,7 @@ export function startRelayTransport({
         // hibernated relay Durable Object, so this keepalive does not incur DO CPU billing.
         if (staleForMs > CONTROL_STALE_TIMEOUT_MS) {
           relayLogger.warn(
-            { url, staleForMs, connectionId, staleTimeoutMs: CONTROL_STALE_TIMEOUT_MS },
+            { staleForMs, connectionId, staleTimeoutMs: CONTROL_STALE_TIMEOUT_MS },
             "relay_control_stale_terminating",
           );
           try {
@@ -258,7 +259,7 @@ export function startRelayTransport({
     socket.on("close", (code, reason) => {
       if (controlWs !== socket) return;
       relayLogger.warn(
-        { code, reason: reason?.toString?.(), url, connectionId },
+        { code, reason: reason?.toString?.(), connectionId },
         "relay_control_disconnected",
       );
       controlWs = null;
@@ -381,7 +382,7 @@ export function startRelayTransport({
     socket.on("close", (code, reason) => {
       clearTimeout(openTimeout);
       relayLogger.warn(
-        { code, reason: reason?.toString?.(), url, connectionId },
+        { code, reason: reason?.toString?.(), connectionId },
         "relay_data_disconnected",
       );
       if (dataSockets.get(connectionId) === socket) {

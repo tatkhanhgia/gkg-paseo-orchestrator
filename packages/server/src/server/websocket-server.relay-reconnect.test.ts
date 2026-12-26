@@ -11,7 +11,10 @@ import type { ScheduleService } from "./schedule/service.js";
 import type { CheckoutDiffManager } from "./checkout-diff-manager.js";
 import type { WorkspaceAutoName } from "./workspace-auto-name.js";
 import { asInternals, createStub } from "./test-utils/class-mocks.js";
-import { createProviderSnapshotManagerStub } from "./test-utils/session-stubs.js";
+import {
+  createProviderSnapshotManagerStub,
+  createTestProjectConfigResources,
+} from "./test-utils/session-stubs.js";
 import {
   asUint8Array,
   decodeTerminalStreamFrame,
@@ -255,7 +258,7 @@ function createServer(options?: {
   speechReadiness?: SpeechReadinessSnapshot | null;
   logger?: ReturnType<typeof createLogger>;
   startPaused?: boolean;
-  auth?: { password: string; localCredential: () => string | null };
+  auth?: { password: string };
 }) {
   const speechReadiness = options?.speechReadiness ?? null;
   const daemonConfigStore = {
@@ -269,6 +272,9 @@ function createServer(options?: {
     "srv_test",
     createStub<AgentManager>({
       subscribe: vi.fn(() => () => {}),
+      onStop: () => () => {},
+      setQueuedFollowUpHook: vi.fn(),
+      releasePendingTurnClaim: vi.fn(),
       setAgentAttentionCallback: vi.fn(),
       getAgent: vi.fn(() => null),
       getMetricsSnapshot: vi.fn(() => ({
@@ -279,12 +285,16 @@ function createServer(options?: {
         erroredAgents: 0,
       })),
     }),
-    createStub<AgentStorage>({}),
+    createStub<AgentStorage>({ onRecordChange: () => () => {} }),
     createStub<DownloadTokenStore>({}),
     "/tmp/paseo-test",
     createStub<DaemonConfigStore>(daemonConfigStore),
     null,
-    { allowedOrigins: new Set(), startPaused: options?.startPaused },
+    {
+      allowedOrigins: new Set(),
+      startPaused: options?.startPaused,
+      ...createTestProjectConfigResources(),
+    },
     createWorkspaceAutoNameStub(),
     createWorkspaceRuntimeStore(),
     options?.auth,
@@ -321,7 +331,6 @@ function createServer(options?: {
       })),
       dispose: vi.fn(),
     }),
-    undefined,
     undefined,
     undefined,
     undefined,
@@ -545,7 +554,6 @@ describe("relay external socket reconnect behavior", () => {
     const server = createServer({
       auth: {
         password: "$2b$12$OLxyuuP9uLK30Uzc4wQX0O6liuU/Q1t5P2b0Ebf36mULvpVK3DRZW",
-        localCredential: () => "local-token",
       },
     });
     try {
@@ -585,6 +593,67 @@ describe("relay external socket reconnect behavior", () => {
       );
     } finally {
       await server.close();
+    }
+  });
+
+  test("rejects localCredential on non-loopback direct TCP and admits stale localCredential on passwordless daemons", async () => {
+    const protectedServer = createServer({
+      auth: {
+        password: "$2b$12$OLxyuuP9uLK30Uzc4wQX0O6liuU/Q1t5P2b0Ebf36mULvpVK3DRZW",
+      },
+    });
+    const passwordlessServer = createServer({
+      auth: {
+        password: "",
+      },
+    });
+    try {
+      const nonLoopbackRequest = {
+        headers: {
+          host: "192.168.1.50:6767",
+          origin: "http://192.168.1.50:6767",
+          "user-agent": "vitest",
+        },
+        socket: { remoteAddress: "192.168.1.50" },
+        url: "/ws",
+      };
+      const protectedSocket = new MockSocket();
+      await asInternals<WebSocketServerInternals>(protectedServer).attachSocket(
+        protectedSocket,
+        nonLoopbackRequest,
+      );
+      protectedSocket.emit(
+        "message",
+        JSON.stringify({
+          ...createHelloMessage("nonloopback-local-cred"),
+          auth: { kind: "localCredential", token: "local-token" },
+        }),
+      );
+      await vi.waitFor(() => expect(protectedSocket.readyState).toBe(3));
+      expect(sentServerInfoEnvelopes(protectedSocket)).toHaveLength(0);
+      const passwordlessStaleSocket = new MockSocket();
+      await asInternals<WebSocketServerInternals>(passwordlessServer).attachSocket(
+        passwordlessStaleSocket,
+        nonLoopbackRequest,
+      );
+      passwordlessStaleSocket.emit(
+        "message",
+        JSON.stringify({
+          ...createHelloMessage("passwordless-stale-local-cred"),
+          auth: { kind: "localCredential", token: "stale-token" },
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(sentServerInfoEnvelopes(passwordlessStaleSocket)).toHaveLength(1),
+      );
+      expect(
+        parseServerInfoStatusPayload(
+          sentServerInfoEnvelopes(passwordlessStaleSocket)[0]?.message?.payload,
+        )?.localCredentialAuth,
+      ).toBe(false);
+    } finally {
+      await protectedServer.close();
+      await passwordlessServer.close();
     }
   });
   beforeEach(() => {
@@ -707,6 +776,15 @@ describe("relay external socket reconnect behavior", () => {
     });
 
     await server.close();
+  });
+
+  test("closing a live session at shutdown does not schedule another cleanup after reconnect grace", async () => {
+    const server = createServer();
+    await attachRelayAndHello({ server, socket: new MockSocket(), clientId: "shutdown-client" });
+    const session = sessionMock.instances[0];
+    await server.close();
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(session.cleanup).toHaveBeenCalledTimes(1);
   });
 
   test("rejects sockets attached after shutdown begins", async () => {
@@ -1071,9 +1149,14 @@ describe("relay external socket reconnect behavior", () => {
     );
 
     await vi.waitFor(() => expect(logger.error).toHaveBeenCalled());
-    const serializedLogs = JSON.stringify(logger.error.mock.calls);
-    expect(serializedLogs).not.toContain(secret);
-    expect(serializedLogs).toContain("[redacted]");
+    // The failure is logged by name only: neither the frame nor the error message is recorded.
+    expect(logger.error.mock.calls).toEqual([
+      [{ errorName: "Error" }, "Failed to parse/handle message"],
+    ]);
+    const everyLogCall = [logger.trace, logger.debug, logger.info, logger.warn, logger.error].map(
+      (level) => level.mock.calls,
+    );
+    expect(JSON.stringify(everyLogCall)).not.toContain(secret);
     await server.close();
   });
 
@@ -1182,18 +1265,27 @@ describe("relay external socket reconnect behavior", () => {
       clientId: "cid-stable-project-identity",
     });
 
-    expect(serverInfo.features?.stableProjectIdentity).toBe(true);
-    expect(serverInfo.features?.canonicalSubmittedPrompts).toBe(true);
-    expect(serverInfo.features?.providersSnapshotCwd).toBe(true);
-    expect(serverInfo.features?.hopliteProvider).toBe(false);
-    expect(serverInfo.features?.pluginLogs).toBe(true);
-    expect(serverInfo.features?.workspaceMarkUnread).toBe(true);
-    expect(serverInfo.features?.["terminal-input-mode-replay"]).toBe(true);
-    expect(serverInfo.features?.["terminal-size-ownership"]).toBe(true);
-    expect(serverInfo.features?.paseoToolPolicies).toBe(true);
-    expect(serverInfo.features?.chatRooms).toBe(true);
-    expect(serverInfo.features?.beadsIssues).toBe(true);
-    expect(serverInfo.features?.coordinationSignalResolution).toBe(true);
+    expect(serverInfo.features).toMatchObject({
+      stableProjectIdentity: true,
+      canonicalSubmittedPrompts: true,
+      providersSnapshotCwd: true,
+      daemonToolsConfig: true,
+      hopliteProvider: false,
+      fxProvider: false,
+      pluginLogs: true,
+      pushNotificationPreferences: true,
+      pushNotificationHidePreviews: true,
+      workspaceMarkUnread: true,
+      "terminal-input-mode-replay": true,
+      "terminal-size-ownership": true,
+      paseoToolPolicies: true,
+      chatRooms: true,
+      beadsIssues: true,
+      coordinationSignalResolution: true,
+      "terminal-palette-ownership": true,
+      "terminal-grapheme-widths": true,
+      agentMessageQueue: true,
+    });
     expect(serverInfo.features?.agentTurnIdentity).toBeUndefined();
     expect(serverInfo.permissions).toEqual(DAEMON_PERMISSIONS);
     await server.close();

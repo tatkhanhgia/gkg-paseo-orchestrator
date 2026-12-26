@@ -45,6 +45,16 @@ describe("FoundationCredentialStore", () => {
     expect(loadPersistedConfig(home).agents?.credentials).toBeUndefined();
   });
 
+  test("writes a missing runtime credential file when its status is read", () => {
+    const { home, store } = createStore();
+    store.set("codex-proxy", "sk-config-value");
+    const filePath = resolveFoundationCredentialFile(home, "codex-proxy");
+    rmSync(filePath);
+
+    expect(store.getStatus("codex-proxy").configured).toBe(true);
+    expect(JSON.parse(readFileSync(filePath, "utf8")).OPENAI_API_KEY).toBe("sk-config-value");
+  });
+
   test("restores runtime credential files from config on startup", () => {
     const { home } = createStore();
     const config = loadPersistedConfig(home);
@@ -60,12 +70,8 @@ describe("FoundationCredentialStore", () => {
 
     const filePath = resolveFoundationCredentialFile(home, "codex-proxy");
     rmSync(filePath, { force: true });
-    const store = new FoundationCredentialStore(home);
+    new FoundationCredentialStore(home).restoreCredentialFiles();
 
-    expect(store.getStatus("codex-proxy")).toEqual({
-      credentialRef: "codex-proxy",
-      configured: true,
-    });
     expect(JSON.parse(readFileSync(filePath, "utf8"))).toEqual({
       schemaVersion: 1,
       OPENAI_API_KEY: "sk-config-value",

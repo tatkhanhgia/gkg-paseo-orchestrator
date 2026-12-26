@@ -70,10 +70,9 @@ See [docs/development.md](docs/development.md) for full setup, build sync requir
 
 ## Release branches
 
-When the user says "this goes to next", create or
-retarget the PR to `next` and preserve that destination through delivery. Follow
-[release branch discipline](docs/release.md#release-branch-discipline) for creating
-and updating `next`, integrating it after a release, and releasing a hotfix from a tag.
+Merge normal PRs into `main`, including while a beta soaks or a release is being finalized. Each
+release builds in a short-lived release workspace from `origin/main` or a release tag; see
+[release base and source](docs/release.md#release-base-and-source).
 
 ## Critical rules
 
@@ -115,8 +114,9 @@ write `const isWeb = Platform.OS === "web"` locally. The four gates (`isWeb`, `i
 `.web.ts`/`.native.ts`/`.electron.ts` file-extension rules are in
 [docs/platform-gating.md](docs/platform-gating.md) — read it before adding any platform branch.
 Two rules crash or silently break when missed: never touch DOM APIs outside an `isWeb` guard, and
-never use `onPointerEnter`/`onPointerLeave` (hover never fires on native iOS — use
-`isHovered || isNative || isCompact` for hover-to-show UI).
+never gate hover-to-show UI on `isNative` (a touch-first browser cannot hover either): call
+`useRevealsWithoutHover()` unconditionally and use `isHovered || revealsWithoutHover`, per
+[docs/hover.md](docs/hover.md).
 
 ## Debugging
 

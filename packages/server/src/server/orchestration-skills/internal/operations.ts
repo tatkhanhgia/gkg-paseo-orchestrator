@@ -35,8 +35,12 @@ export interface SkillsStatus {
 
 export interface SkillTargets {
   sourceDir: string;
-  agentsDir: string;
-  claudeDir: string;
+  /**
+   * Ordered active install roots. Append new roots to the end so transaction
+   * backup indices remain stable across daemon upgrades.
+   */
+  installDirs: readonly string[];
+  /** Legacy dedicated Codex root, retired on sync unless it aliases an install root. */
   codexDir: string;
 }
 
@@ -178,8 +182,12 @@ function diff(
   return ops;
 }
 
-function hasInstalledPaseoSkill(disks: readonly TargetSkills[]): boolean {
-  return disks.some((disk) => disk.size > 0);
+/** Retired copies stay in `ops` for removal but never count as an installation. */
+function hasInstalledBundledSkill(
+  disks: readonly TargetSkills[],
+  available: readonly string[],
+): boolean {
+  return disks.some((disk) => available.some((name) => disk.has(name)));
 }
 
 function installedSkillNames(disks: readonly TargetSkills[], names: readonly string[]): string[] {
@@ -210,13 +218,11 @@ export async function getSkillsStatus(
   const roleScopedNames = await listRoleScopedSkillNames(targets.sourceDir);
   const available = await listBundledSkills(targets.sourceDir, roleScopedNames);
   const names = managedSkillNames(available, roleScopedNames);
-  const [bundle, agentsDisk, claudeDisk, codexDisk] = await Promise.all([
+  const [bundle, codexDisk, ...disks] = await Promise.all([
     hashSkills(targets.sourceDir, available),
-    hashSkills(targets.agentsDir, names),
-    hashSkills(targets.claudeDir, names),
     hashSkills(targets.codexDir, names),
+    ...targets.installDirs.map((root) => hashSkills(root, names)),
   ]);
-  const disks = [agentsDisk, claudeDisk];
   const desired = resolveDesiredSkills(selection, available);
   const ops = diff(bundle, disks, names, desired);
   for (const name of codexDisk.keys()) {
@@ -231,7 +237,7 @@ export async function getSkillsStatus(
   const allDisks = [...disks, codexDisk];
   const installed = installedSkillNames(allDisks, names);
 
-  if (!hasInstalledPaseoSkill(allDisks))
+  if (!hasInstalledBundledSkill(allDisks, available))
     return { state: "not-installed", ops, available, installed };
   if (ops.length === 0) return { state: "up-to-date", ops, available, installed };
   return { state: "drift", ops, available, installed };
@@ -250,8 +256,7 @@ async function applySkills(
   if (writes.length > 0) {
     await syncSkills({
       sourceDir: targets.sourceDir,
-      agentsDir: targets.agentsDir,
-      claudeDir: targets.claudeDir,
+      installDirs: targets.installDirs,
       codexDir: targets.codexDir,
       skillNames: writes,
     });
@@ -260,8 +265,7 @@ async function applySkills(
   for (const op of status.ops) {
     if (op.kind !== "delete") continue;
     await removeSkill(op.name, {
-      agentsDir: targets.agentsDir,
-      claudeDir: targets.claudeDir,
+      installDirs: targets.installDirs,
       codexDir: targets.codexDir,
     });
   }
@@ -307,12 +311,21 @@ export async function uninstallSkills(
 ): Promise<SkillsStatus> {
   const roleScopedNames = await listRoleScopedSkillNames(targets.sourceDir);
   const available = await listBundledSkills(targets.sourceDir, roleScopedNames);
+  let hasError = false;
+  let firstError: unknown = null;
   for (const name of managedSkillNames(available, roleScopedNames)) {
-    await removeSkill(name, {
-      agentsDir: targets.agentsDir,
-      claudeDir: targets.claudeDir,
-      codexDir: targets.codexDir,
-    });
+    try {
+      await removeSkill(name, {
+        installDirs: targets.installDirs,
+        codexDir: targets.codexDir,
+      });
+    } catch (error) {
+      if (!hasError) {
+        hasError = true;
+        firstError = error;
+      }
+    }
   }
+  if (hasError) throw firstError;
   return getSkillsStatus(targets, selection);
 }

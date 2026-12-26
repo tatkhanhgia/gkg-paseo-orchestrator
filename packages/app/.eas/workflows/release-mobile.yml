@@ -6,6 +6,8 @@ on:
       - "v*"
       - "!v*-rc.*"
       - "!v*-beta.*"
+      # Nightlies never push a version tag. This keeps a stray one out of production.
+      - "!v*-nightly.*"
   workflow_dispatch: {}
 
 jobs:
@@ -33,6 +35,7 @@ jobs:
       external_groups:
         - Paseo Beta
       submit_beta_review: true
+      wait_processing_timeout_seconds: 3600
 
   submit_android:
     name: Submit Android
@@ -41,6 +44,20 @@ jobs:
     params:
       build_id: ${{ needs.build_android.outputs.build_id }}
       profile: production
+
+  upload_android_screenshots:
+    name: Upload Google Play screenshots
+    needs: [build_android, submit_android]
+    environment: production
+    runs_on: macos-medium
+    steps:
+      - uses: eas/checkout
+      - name: Install fastlane
+        run: bundle install
+      - name: Upload screenshots
+        run: |
+          export ANDROID_VERSION_CODE="${{ needs.build_android.outputs.app_build_version }}"
+          bundle exec fastlane android upload_screenshots
 
   submit_ios_for_review:
     name: Submit iOS for App Store review
@@ -55,4 +72,5 @@ jobs:
         run: |
           export APP_VERSION="${{ needs.build_ios.outputs.app_version }}"
           export APP_BUILD_VERSION="${{ needs.build_ios.outputs.app_build_version }}"
+          export REPLACE_IN_REVIEW="false"
           bundle exec fastlane ios submit_review

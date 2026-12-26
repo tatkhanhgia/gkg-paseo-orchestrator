@@ -7,10 +7,10 @@ import {
   type PaseoToolManifestEntry,
 } from "@getpaseo/protocol/paseo-tool-manifest";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { settingsStyles } from "@/styles/settings";
 import { StyleSheet } from "react-native-unistyles";
 
 interface PaseoToolGroup {
@@ -32,7 +32,6 @@ interface PaseoToolRowProps {
   tool: PaseoToolManifestEntry;
   isEnabled: boolean;
   disabled: boolean;
-  isFirst: boolean;
   onChange: (tool: PaseoToolManifestEntry, enabled: boolean) => void;
 }
 
@@ -65,7 +64,7 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function PaseoToolRow({ tool, isEnabled, disabled, isFirst, onChange }: PaseoToolRowProps) {
+function PaseoToolRow({ tool, isEnabled, disabled, onChange }: PaseoToolRowProps) {
   const { t } = useTranslation();
   const handleValueChange = useCallback(
     (enabled: boolean) => onChange(tool, enabled),
@@ -73,11 +72,7 @@ function PaseoToolRow({ tool, isEnabled, disabled, isFirst, onChange }: PaseoToo
   );
 
   return (
-    <View style={[settingsStyles.row, !isFirst && settingsStyles.rowBorder]}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{tool.label}</Text>
-        <Text style={settingsStyles.rowHint}>{tool.description}</Text>
-      </View>
+    <SettingsRow label={tool.label} hint={tool.description}>
       <Switch
         value={isEnabled}
         onValueChange={handleValueChange}
@@ -87,7 +82,7 @@ function PaseoToolRow({ tool, isEnabled, disabled, isFirst, onChange }: PaseoToo
         })}
         testID={`paseo-tool-${tool.id}-switch`}
       />
-    </View>
+    </SettingsRow>
   );
 }
 
@@ -249,14 +244,11 @@ export function PaseoToolsPolicySheet({
           testID="paseo-tools-policy-error"
         />
       ) : null}
-      <View style={settingsStyles.card}>
-        <View style={settingsStyles.row}>
-          <View style={settingsStyles.rowContent}>
-            <Text style={settingsStyles.rowTitle}>
-              {t("settings.providers.tools.master.title")}
-            </Text>
-            <Text style={settingsStyles.rowHint}>{t("settings.providers.tools.master.hint")}</Text>
-          </View>
+      <SettingsCard>
+        <SettingsRow
+          label={t("settings.providers.tools.master.title")}
+          hint={t("settings.providers.tools.master.hint")}
+        >
           <Switch
             value={policy?.enabled !== false}
             onValueChange={handleMasterChange}
@@ -266,8 +258,8 @@ export function PaseoToolsPolicySheet({
             })}
             testID="paseo-tools-master-switch"
           />
-        </View>
-      </View>
+        </SettingsRow>
+      </SettingsCard>
       <View style={styles.bulkActions}>
         <Button
           variant="outline"
@@ -301,8 +293,8 @@ export function PaseoToolsPolicySheet({
           <Text style={styles.groupTitle} accessibilityRole="header">
             {group.name}
           </Text>
-          <View style={settingsStyles.card}>
-            {group.tools.map((tool, index) => (
+          <SettingsCard>
+            {group.tools.map((tool) => (
               <PaseoToolRow
                 key={tool.id}
                 tool={tool}
@@ -310,11 +302,10 @@ export function PaseoToolsPolicySheet({
                   usesAllowlist ? allowedToolSet.has(tool.id) : !disabledToolSet.has(tool.id)
                 }
                 disabled={controlsDisabled || (isBrowserTool(tool) && !browserToolsEnabled)}
-                isFirst={index === 0}
                 onChange={handleToolChange}
               />
             ))}
-          </View>
+          </SettingsCard>
         </View>
       ))}
       {visibleGroups.length === 0 ? (

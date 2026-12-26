@@ -9,7 +9,7 @@ order: 57
 
 Orca 是一款以 MIT 许可发布的桌面应用，用于在并行的 Git worktree 中运行终端编码 Agent。它包括一个移动伴侣应用、SSH worktree、远程 Orca 服务器、嵌入式浏览器和 CLI。
 
-Paseo 是一个开源的 Agent 式开发环境。你可以在各自独立的 worktree 中并行运行多个 Agent，编辑文件，审查 diff 和拉取请求，并用终端和内置的桌面浏览器测试你的应用。它以 Apache-2.0 许可提供桌面端、移动端、Web 和 CLI。
+Paseo 是一个开源的 Agent 式开发环境。你可以在各自独立的 worktree 中并行运行多个 Agent，编辑文件，审查 diff 和拉取请求，并用终端和内置的桌面浏览器测试你的应用。它以 AGPL-3.0 许可提供桌面端、移动端、Web 和 CLI。
 
 ![Paseo 桌面端和移动端应用](/hero-mockup.png)
 
@@ -23,7 +23,7 @@ Orca 由 Stably AI 开发，这是一家获得风险投资的公司（Y Combinat
 
 ## 架构与远程机器 {#architecture-and-remote-machines}
 
-Paseo 桌面应用会自动启动并管理一个本地 daemon。这个 daemon 负责 Agent 和工作区，因此其他客户端可以连接到同一个开发环境。桌面端、Web、移动端和 CLI 客户端可以直接连接、通过 SSH 连接，或者通过可选的端到端加密中继连接。你可以在笔记本、虚拟机、家用服务器或 Docker 中运行 daemon，并从任意客户端连接到其中任何一个。请参阅[连接](/docs/connectivity)。
+Paseo 桌面应用会自动启动并管理一个本地 daemon。这个 daemon 负责 Agent 和工作区，因此其他客户端可以连接到同一个开发环境。桌面端、Web、移动端和 CLI 客户端可以直接连接、通过 SSH 连接，或者通过可选的端到端加密中继连接。你可以在笔记本、虚拟机、家用服务器或 Docker 中运行 daemon，并从任意客户端连接到其中任何一个。请参阅[远程访问](/docs/server/remote-access)。
 
 Orca 默认在其桌面应用内运行，并通过两种方式访问其他机器。SSH worktree 让 Orca 运行时留在你的笔记本上，而在远程主机上运行选定的 worktree 和终端。远程 Orca 服务器（beta）在另一台机器上运行 Orca 桌面端或 `orca serve`，并让客户端与之配对。Orca 的文档建议为远程 Orca 服务器使用 Tailscale 或其他私有网络。
 
@@ -91,7 +91,7 @@ Paseo 不需要账号，也不收集遥测数据。
 
 |                                | Paseo                                                                              | Orca                                           |
 | ------------------------------ | ---------------------------------------------------------------------------------- | ---------------------------------------------- |
-| 许可证                         | 开源（Apache-2.0）                                                                 | 开源（MIT）                                    |
+| 许可证                         | 开源（AGPL-3.0）                                                                   | 开源（MIT）                                    |
 | 需要账号                       | 否                                                                                 | 本地使用不需要，中继需要 Orca 账号             |
 | 桌面应用                       | 是（一键安装，内置 daemon）                                                        | 是（macOS、Linux、Windows）                    |
 | 移动应用                       | 是（原生，与桌面端功能一致）                                                       | 是（伴侣应用，beta）                           |

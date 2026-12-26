@@ -1,30 +1,39 @@
-import type { ProjectedTimelineRow } from "./timeline-projection.js";
-import type { AgentTimelineItem } from "./agent-sdk-types.js";
-
-/** A row reuses a committed sequence with different content; committed history is authoritative. */
-export class TimelineRowConflictError extends Error {
-  constructor(public readonly seq: number) {
-    super(`Conflicting timeline row sequence ${seq}`);
-    this.name = "TimelineRowConflictError";
-  }
-}
+import type { ProjectedTimelineRow, TimelineRetirement } from "./timeline-projection.js";
+import type { AgentMetric, AgentProvider, AgentTimelineItem } from "./agent-sdk-types.js";
 
 export interface AgentTimelineRow {
   seq: number;
   timestamp: string;
   item: AgentTimelineItem;
+  /** The provider that wrote the row; an agent's history can span providers. */
+  readonly provider?: AgentProvider;
   readonly turnId?: string;
   readonly providerMessageId?: string;
+  /**
+   * Daemon-internal provider-facing prompt text (e.g. including rendered attachments/handoff).
+   * Used for reload reconciliation; never emitted over the wire.
+   */
+  readonly providerPromptText?: string;
+  /** True when a submitted prompt was rejected before the provider accepted any turn; never emitted over the wire. */
+  readonly rejected?: boolean;
+  /** Metrics of the turn this row carries the footer for. */
+  readonly turnMetrics?: AgentMetric[];
 }
 
 export interface AgentTimelineCursor {
   epoch: string;
   seq: number;
+  /**
+   * For a reader that cannot apply retirements: the retirement count its view reflects. The
+   * cursor is stale once another retirement has happened.
+   */
+  retirementCount?: number;
 }
 
 export type AgentTimelineFetchDirection = "tail" | "before" | "after";
 
 export interface AgentTimelineFetchOptions {
+  wholeTurns?: boolean;
   direction?: AgentTimelineFetchDirection;
   cursor?: AgentTimelineCursor;
   /**
@@ -41,12 +50,6 @@ export interface AgentTimelineWindow {
   nextSeq: number;
 }
 
-/** A committed canonical transcript and whether provider history is fully represented. */
-export interface AgentTimelineSnapshot {
-  rows: AgentTimelineRow[];
-  historyComplete: boolean;
-}
-
 export interface AgentTimelineFetchResult {
   epoch: string;
   direction: AgentTimelineFetchDirection;
@@ -59,25 +62,10 @@ export interface AgentTimelineFetchResult {
   startSeq: number | null;
   endSeq: number | null;
   rows: ProjectedTimelineRow[];
-}
-
-export interface AgentTimelineStore {
-  appendCommitted(
-    agentId: string,
-    item: AgentTimelineItem,
-    options?: { timestamp?: string; turnId?: string },
-  ): Promise<AgentTimelineRow>;
-  fetchCommitted(
-    agentId: string,
-    options?: AgentTimelineFetchOptions,
-  ): Promise<AgentTimelineFetchResult>;
-  getLatestCommittedSeq(agentId: string): Promise<number>;
-  getCommittedRows(agentId: string): Promise<AgentTimelineRow[]>;
-  getCommittedSnapshot(agentId: string): Promise<AgentTimelineSnapshot>;
-  getLastItem(agentId: string): Promise<AgentTimelineItem | null>;
-  getLastAssistantMessage(agentId: string): Promise<string | null>;
-  deleteAgent(agentId: string): Promise<void>;
-  bulkInsert(agentId: string, rows: readonly AgentTimelineRow[]): Promise<void>;
-  replaceCommittedSnapshot(agentId: string, snapshot: AgentTimelineSnapshot): Promise<void>;
-  updateCommittedRow(agentId: string, row: AgentTimelineRow): Promise<void>;
+  /** Retirements whose seq lies in the page's span. A client applies them before the rows. */
+  retirements: TimelineRetirement[];
+  /** Retirements of this history so far. */
+  retirementCount: number;
+  /** Seq of the latest active provider_switch marker, or 0 if never switched. */
+  activeSegmentStartSeq: number;
 }

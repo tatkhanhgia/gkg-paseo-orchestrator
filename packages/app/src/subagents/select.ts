@@ -18,6 +18,10 @@ export interface PaseoSubagentRow {
   description: null;
   subtitle: null;
   status: Agent["status"];
+  /** Absent from older daemons. Lets a row find the workspace the agent runs in. */
+  workspaceId?: Agent["workspaceId"];
+  backgroundWork?: Agent["backgroundWork"];
+  waitingOn?: Agent["waitingOn"];
   turn: Agent["turn"];
   requiresAttention: Agent["requiresAttention"];
   pendingPermissionCount: number;
@@ -66,6 +70,9 @@ function toSubagentRow(agent: Agent): SubagentRow {
     description: null,
     subtitle: null,
     status: agent.status,
+    workspaceId: agent.workspaceId,
+    backgroundWork: agent.backgroundWork,
+    waitingOn: agent.waitingOn,
     turn: agent.turn,
     requiresAttention: agent.requiresAttention,
     pendingPermissionCount: agent.pendingPermissions.length,
@@ -84,6 +91,7 @@ export function selectSubagentsForParent(
       const parent = getParentAddressFromLabels(agent.labels, serverId);
       if (
         agent.archivedAt ||
+        agent.background ||
         pendingArchiveIds.has(`${serverId}:${agent.id}`) ||
         parent?.serverId !== params.serverId ||
         parent.agentId !== params.parentAgentId
@@ -146,7 +154,14 @@ export function selectProviderSubagentsForParent(
   const rows: ProviderSubagentRow[] = [];
   const prefix = `${params.serverId}\0${params.parentAgentId}\0`;
   for (const [key, subagent] of state.descriptors) {
-    if (!key.startsWith(prefix) || state.hiddenFromTrack.has(key)) continue;
+    if (
+      !key.startsWith(prefix) ||
+      subagent.archivedAt != null ||
+      state.pendingArchivedIds.has(key) ||
+      state.hiddenFromTrack.has(key)
+    ) {
+      continue;
+    }
     if (
       nestingSupported &&
       (subagent.parentSubagentId ?? null) !== (params.providerParentSubagentId ?? null)

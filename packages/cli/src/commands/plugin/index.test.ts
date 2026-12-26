@@ -1,4 +1,8 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readPersistedConfig } from "@getpaseo/server/configuration";
 
 const daemonTarget = { kind: "endpoint" as const, host: "example.test:12345" };
 
@@ -53,9 +57,17 @@ const reloadPlugin = vi.fn(async () => ({ id: "example" }));
 const enablePlugin = vi.fn(async () => ({ id: "example" }));
 const disablePlugin = vi.fn(async () => ({ id: "example" }));
 const removePlugin = vi.fn(async () => undefined);
+const setPluginRequired = vi.fn(async (id: string, required: boolean) => ({
+  id,
+  path: `/plugins/${id}`,
+  enabled: true,
+  required,
+  status: "running" as const,
+}));
 const close = vi.fn(async () => undefined);
 const features: {
   pluginManagement?: boolean;
+  pluginRequired?: boolean;
   pluginLogs?: boolean;
   pluginGitManagement?: boolean;
   pluginSourceInstallation?: boolean;
@@ -74,11 +86,12 @@ vi.mock("../../utils/client.js", () => ({
     enablePlugin,
     disablePlugin,
     removePlugin,
+    setPluginRequired,
     close,
   })),
 }));
 
-import { render } from "../../output/index.js";
+import { render } from "../../output/render.js";
 import {
   assertPluginLifecycleHumanContext,
   createPluginCommand,
@@ -89,11 +102,13 @@ import {
   runPluginLogsCommand,
   runPluginRemoveCommand,
   runPluginUpdateCommand,
+  runPluginSetRequiredCommand,
 } from "./index.js";
 
 describe("plugin management commands", () => {
   beforeEach(() => {
     features.pluginManagement = false;
+    features.pluginRequired = false;
     features.pluginLogs = false;
     features.pluginGitManagement = false;
     features.pluginSourceInstallation = false;
@@ -130,6 +145,7 @@ describe("plugin management commands", () => {
     const output = render(result, { noColor: true });
 
     expect(output).toContain("SOURCE");
+    expect(output).toContain("REQUIRED");
     expect(output).toContain("REVISION");
     expect(output).not.toContain("LATEST");
     expect(output).toContain("1557a34c91e2");
@@ -193,6 +209,12 @@ describe("plugin management commands", () => {
     await expect(runPluginUpdateCommand("example", {}, {} as never)).rejects.toMatchObject(
       expected,
     );
+    features.pluginRequired = true;
+    for (const required of [true, false]) {
+      await expect(
+        runPluginSetRequiredCommand("example", required, { daemonTarget }),
+      ).rejects.toMatchObject(expected);
+    }
 
     expect(installDirectoryPlugin).not.toHaveBeenCalled();
     expect(reloadPlugin).not.toHaveBeenCalled();
@@ -200,6 +222,7 @@ describe("plugin management commands", () => {
     expect(disablePlugin).not.toHaveBeenCalled();
     expect(removePlugin).not.toHaveBeenCalled();
     expect(previewPluginUpdates).not.toHaveBeenCalled();
+    expect(setPluginRequired).not.toHaveBeenCalled();
   });
 
   it("keeps read-only listing and logs available in agent context", async () => {
@@ -447,4 +470,112 @@ describe("reviewed plugin update workflow", () => {
       expect(f.applied).toEqual([]);
     },
   );
+});
+
+describe("plugin require and unrequire commands", () => {
+  beforeEach(() => {
+    features.pluginRequired = false;
+    vi.clearAllMocks();
+  });
+
+  it("requires host support before toggling required on a running daemon", async () => {
+    await expect(
+      runPluginSetRequiredCommand("git-plugin", true, { daemonTarget }),
+    ).rejects.toMatchObject({
+      code: "DAEMON_UPDATE_REQUIRED",
+      message: "Update the host to configure required plugins.",
+    });
+    expect(setPluginRequired).not.toHaveBeenCalled();
+  });
+
+  it("calls setPluginRequired on a capable host", async () => {
+    features.pluginRequired = true;
+    const result = await runPluginSetRequiredCommand("git-plugin", true, { daemonTarget });
+    expect(setPluginRequired).toHaveBeenCalledWith("git-plugin", true);
+    expect(result.data).toMatchObject({ id: "git-plugin", required: true });
+  });
+
+  it("updates config.json offline when the local daemon is stopped", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "paseo-plugin-offline-"));
+    try {
+      await writeFile(
+        path.join(home, "config.json"),
+        JSON.stringify({
+          version: 1,
+          pluginsEnabled: true,
+          plugins: {
+            guard: { source: "directory", path: "/plugins/guard", enabled: true },
+          },
+        }),
+      );
+      const localTarget = { kind: "instance" as const, home };
+      const requiredResult = await runPluginSetRequiredCommand("guard", true, {
+        daemonTarget: localTarget,
+        offline: true,
+      });
+      expect(requiredResult.data).toEqual({
+        id: "guard",
+        path: "/plugins/guard",
+        enabled: true,
+        required: true,
+      });
+      expect(render(requiredResult, { noColor: true })).not.toContain("STATUS");
+      expect(readPersistedConfig(home).plugins?.guard?.required).toBe(true);
+
+      const unrequiredResult = await runPluginSetRequiredCommand("guard", false, {
+        daemonTarget: localTarget,
+        offline: true,
+      });
+      expect(unrequiredResult.data).toEqual({
+        id: "guard",
+        path: "/plugins/guard",
+        enabled: true,
+        required: false,
+      });
+      expect(readPersistedConfig(home).plugins?.guard?.required).toBeUndefined();
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects --offline when a daemon instance is running without a listen address", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "paseo-plugin-offline-starting-"));
+    try {
+      await writeFile(
+        path.join(home, "config.json"),
+        JSON.stringify({
+          version: 1,
+          pluginsEnabled: true,
+          plugins: {
+            guard: { source: "directory", path: "/plugins/guard", enabled: true },
+          },
+        }),
+      );
+      await writeFile(
+        path.join(home, "paseo.pid"),
+        JSON.stringify({
+          pid: process.pid,
+          startedAt: new Date().toISOString(),
+          hostname: "localhost",
+          uid: 0,
+          listen: null,
+        }),
+      );
+      await expect(
+        runPluginSetRequiredCommand("guard", true, {
+          daemonTarget: { kind: "instance", home },
+          offline: true,
+        }),
+      ).rejects.toThrow("Daemon is running; omit --offline to update the running daemon.");
+      expect(readPersistedConfig(home).plugins?.guard?.required).toBeUndefined();
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects --offline when targeting a remote host", async () => {
+    await expect(
+      runPluginSetRequiredCommand("guard", false, { daemonTarget, offline: true }),
+    ).rejects.toThrow("Offline plugin configuration requires a local daemon (--home), not --host");
+  });
 });

@@ -1,7 +1,12 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import type { PortfolioRecord } from "@getpaseo/protocol/portfolio/rpc-schemas";
 import { router } from "expo-router";
-import { Archive, BriefcaseBusiness, FolderKanban, Plus, Settings, X } from "lucide-react-native";
+import Archive from "lucide-react-native/icons/archive";
+import BriefcaseBusiness from "lucide-react-native/icons/briefcase-business";
+import FolderKanban from "lucide-react-native/icons/folder-kanban";
+import Plus from "lucide-react-native/icons/plus";
+import Settings from "lucide-react-native/icons/settings";
+import X from "lucide-react-native/icons/x";
 import { Pressable, ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { BackHeader } from "@/components/headers/back-header";
@@ -490,7 +495,7 @@ function PortfolioMemberRow({
       {available ? (
         <Button
           variant="ghost"
-          size="xs"
+          size="sm"
           leftIcon={Settings}
           onPress={handleSettings}
           accessibilityLabel={`Open settings for ${name}`}
@@ -500,7 +505,7 @@ function PortfolioMemberRow({
       ) : null}
       <Button
         variant="ghost"
-        size="xs"
+        size="sm"
         leftIcon={X}
         onPress={handleRemove}
         loading={loading}

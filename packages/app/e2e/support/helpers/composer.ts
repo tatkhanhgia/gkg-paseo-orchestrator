@@ -31,7 +31,9 @@ export async function expectComposerVisible(
   page: Page,
   options?: { timeout?: number },
 ): Promise<void> {
-  await expect(composerInput(page)).toBeVisible({ timeout: options?.timeout ?? 15_000 });
+  await expect(composerInput(page)).toBeVisible({
+    timeout: options?.timeout ?? 15_000,
+  });
 }
 
 export async function expectComposerDisabled(page: Page): Promise<void> {
@@ -87,14 +89,27 @@ export async function sendDraftToQueue(page: Page): Promise<void> {
   await composerInput(page).press("Control+Enter");
 }
 
+/** Long-press the Send button: the composer takes the draft while the pointer is still down. */
+export async function holdSendButton(page: Page, label: string): Promise<void> {
+  await page.getByRole("button", { name: label, exact: true }).hover();
+  await page.mouse.down();
+  await expect(composerInput(page)).toHaveValue("", { timeout: 5_000 });
+  await page.mouse.up();
+}
+
 export async function expectQueuedMessageButton(page: Page): Promise<void> {
   await expect(page.getByRole("button", { name: "Send queued message now" })).toBeVisible({
     timeout: 10_000,
   });
 }
 
+/** The composer's Stop button. Queued rows also have a Cancel button, so match the whole name. */
+export function agentStopButton(page: Page) {
+  return page.getByRole("button", { name: /^(stop|canceling) agent$/i });
+}
+
 export async function cancelAgent(page: Page): Promise<void> {
-  const stopButton = page.getByRole("button", { name: /stop|cancel/i }).first();
+  const stopButton = agentStopButton(page).first();
   await expect(stopButton).toBeVisible({ timeout: 10_000 });
   await stopButton.click();
 }
@@ -148,7 +163,9 @@ export async function attachImageFromMenu(
 }
 
 export async function expectAttachmentPill(page: Page, testID: string): Promise<void> {
-  await expect(page.getByTestId(testID).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId(testID).first()).toBeVisible({
+    timeout: 10_000,
+  });
 }
 
 export async function attachFileFromMenu(
@@ -161,24 +178,50 @@ export async function attachFileFromMenu(
   await (await chooserPromise).setFiles(file);
 }
 
-export async function dropFileOnComposer(
-  page: Page,
-  file: { name: string; mimeType: string; buffer: Buffer },
-): Promise<void> {
-  const dataTransfer = await page.evaluateHandle(
-    ({ name, mimeType, base64 }) => {
-      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-      const droppedFile = new File([bytes], name, { type: mimeType });
+interface TransferFile {
+  name: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
+function createFileTransfer(page: Page, files: TransferFile[]) {
+  return page.evaluateHandle(
+    (entries) => {
       const transfer = new DataTransfer();
-      transfer.items.add(droppedFile);
+      for (const { name, mimeType, base64 } of entries) {
+        const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+        transfer.items.add(new File([bytes], name, { type: mimeType }));
+      }
       return transfer;
     },
-    {
-      name: file.name,
-      mimeType: file.mimeType,
-      base64: file.buffer.toString("base64"),
-    },
+    files.map(({ name, mimeType, buffer }) => ({
+      name,
+      mimeType,
+      base64: buffer.toString("base64"),
+    })),
   );
+}
+
+export async function pasteFilesIntoComposer(page: Page, files: TransferFile[]): Promise<boolean> {
+  const clipboardData = await createFileTransfer(page, files);
+  try {
+    const input = composerInput(page);
+    await input.focus();
+    return await input.evaluate((element, transfer) => {
+      const event = new ClipboardEvent("paste", {
+        clipboardData: transfer,
+        bubbles: true,
+        cancelable: true,
+      });
+      return !element.dispatchEvent(event);
+    }, clipboardData);
+  } finally {
+    await clipboardData.dispose();
+  }
+}
+
+export async function dropFileOnComposer(page: Page, file: TransferFile): Promise<void> {
+  const dataTransfer = await createFileTransfer(page, [file]);
 
   const composerRoot = page.getByTestId("message-input-root").filter({ visible: true }).first();
   await expect(composerRoot).toBeVisible({ timeout: 10_000 });
@@ -188,7 +231,7 @@ export async function dropFileOnComposer(
   await dataTransfer.dispose();
 }
 
-/** Hover to reveal the X button (hidden until hover on desktop web), then click by accessible label. */
+/** Remove an attachment through its X button, found by accessible label. */
 export async function removeAttachmentPill(
   page: Page,
   pillTestId: string,
@@ -210,18 +253,24 @@ export async function expectGithubAttachmentPill(
 
 export async function openImageLightbox(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open image attachment" }).first().click();
-  await expect(page.getByTestId("attachment-lightbox-close")).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByTestId("attachment-lightbox-close")).toBeVisible({
+    timeout: 5_000,
+  });
 }
 
 export async function closeImageLightbox(page: Page): Promise<void> {
   await page.keyboard.press("Escape");
-  await expect(page.getByTestId("attachment-lightbox-close")).not.toBeVisible({ timeout: 5_000 });
+  await expect(page.getByTestId("attachment-lightbox-close")).not.toBeVisible({
+    timeout: 5_000,
+  });
 }
 
 export async function openGithubPickerFromMenu(page: Page): Promise<void> {
   await openAttachmentMenu(page);
   await page.getByTestId("message-input-attachment-menu-item-github").click();
-  await expect(page.getByTestId("combobox-desktop-container")).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByTestId("combobox-desktop-container")).toBeVisible({
+    timeout: 5_000,
+  });
 }
 
 /** Open picker, type a query, wait for the matching option by id (e.g. "issue:3", "change_request:1"), and click it. */
@@ -275,13 +324,14 @@ export async function startRunningMockAgent(
     model: opts.model,
     featureValues: opts.featureValues,
   });
-  const agentUrl = `${buildHostWorkspaceRoute(serverId, workspace.id)}?open=${encodeURIComponent(`agent:${agent.id}`)}`;
+  const agentUrl = `${buildHostWorkspaceRoute(
+    serverId,
+    workspace.id,
+  )}?open=${encodeURIComponent(`agent:${agent.id}`)}`;
   await page.goto(agentUrl);
   await expectComposerVisible(page);
   await client.sendAgentMessage(agent.id, opts.prompt);
-  await expect(page.getByRole("button", { name: /stop|cancel/i }).first()).toBeVisible({
-    timeout: 30_000,
-  });
+  await expect(agentStopButton(page).first()).toBeVisible({ timeout: 30_000 });
   return {
     client,
     repo,
@@ -317,13 +367,15 @@ export async function openGithubWorkspace(
   await waitForTabBar(page);
   return {
     cleanup: async () => {
-      await client.removeProject(workspace.projectId).catch(() => undefined);
+      if (workspace.projectId) {
+        await client.removeProject(workspace.projectId).catch(() => undefined);
+      }
       await client.close().catch(() => undefined);
     },
   };
 }
 
-const COMPOSER_TEST_IMAGE_BASE64 =
+export const COMPOSER_TEST_IMAGE_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 export async function attachComposerTestImage(page: Page): Promise<void> {
@@ -339,7 +391,11 @@ export async function pasteComposerTestImage(page: Page): Promise<boolean> {
     const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([bytes], "pasted.png", { type: "image/png" }));
-    const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+    const event = new ClipboardEvent("paste", {
+      clipboardData,
+      bubbles: true,
+      cancelable: true,
+    });
     input.dispatchEvent(event);
     return event.defaultPrevented;
   }, COMPOSER_TEST_IMAGE_BASE64);
@@ -442,6 +498,12 @@ export async function configureComposerQueueSend(page: Page): Promise<void> {
   );
 }
 
+export async function configureComposerInterruptSend(page: Page): Promise<void> {
+  await page.addInitScript(() =>
+    localStorage.setItem("@paseo:app-settings", JSON.stringify({ sendBehavior: "interrupt" })),
+  );
+}
+
 /** Drive the real tab chooser's commands even when fullscreen covers its pointer surface.
  * This exercises retained activity changes, not a claim that covered chrome is clickable.
  */
@@ -497,7 +559,10 @@ export async function recordVisibleComposerGeometry(page: Page): Promise<void> {
 export async function expectNoCollapsedVisibleComposer(page: Page): Promise<void> {
   const frames = await page.evaluate(() => {
     Reflect.get(window, "__stopComposerGeometry")?.();
-    return Reflect.get(window, "__composerGeometryFrames") as { input: number; root: number }[];
+    return Reflect.get(window, "__composerGeometryFrames") as {
+      input: number;
+      root: number;
+    }[];
   });
   expect(frames.length).toBeGreaterThan(0);
   expect(frames.filter((frame) => frame.root < 42 || frame.input < 42)).toEqual([]);
@@ -508,7 +573,10 @@ export async function roundTripComposerTabBeforePaint(
   page: Page,
   activeChatTitle: string,
 ): Promise<void> {
-  const activeTab = page.getByRole("button", { name: activeChatTitle, exact: true });
+  const activeTab = page.getByRole("button", {
+    name: activeChatTitle,
+    exact: true,
+  });
   await expect(activeTab).toHaveAttribute("aria-selected", "true");
   const result = await activeTab.evaluate((tab) => {
     const editor = document.activeElement;
@@ -548,7 +616,10 @@ export async function roundTripComposerTabBeforePaint(
           });
         }
       });
-      observer.observe(tab, { attributes: true, attributeFilter: ["aria-selected"] });
+      observer.observe(tab, {
+        attributes: true,
+        attributeFilter: ["aria-selected"],
+      });
       shortcut("BracketLeft");
     });
   });
@@ -557,4 +628,51 @@ export async function roundTripComposerTabBeforePaint(
     "tab round trip must finish before rendering the hidden pane",
   ).toBe(true);
   expect(result.focused, "returning on touch must leave the composer unfocused").toBe(false);
+}
+
+/** Paste the supplied clipboard formats through the browser's normal paste command. */
+export async function pasteClipboardIntoComposer({
+  page,
+  html,
+  text,
+  png,
+}: {
+  page: Page;
+  html?: string;
+  text?: string;
+  png?: Buffer;
+}): Promise<void> {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(
+    async ({ text: plainText, html: richHtml, pngBase64 }) => {
+      const formats: Record<string, Blob> = {};
+      if (plainText !== undefined)
+        formats["text/plain"] = new Blob([plainText], { type: "text/plain" });
+      if (richHtml !== undefined)
+        formats["text/html"] = new Blob([richHtml], { type: "text/html" });
+      if (pngBase64 !== undefined) {
+        const bytes = Uint8Array.from(atob(pngBase64), (char) => char.charCodeAt(0));
+        formats["image/png"] = new Blob([bytes], { type: "image/png" });
+      }
+      await navigator.clipboard.write([new ClipboardItem(formats)]);
+    },
+    { text, html, pngBase64: png?.toString("base64") },
+  );
+  await composerInput(page).press("ControlOrMeta+v");
+}
+
+export async function undoComposerEdit(page: Page): Promise<void> {
+  await composerInput(page).press("ControlOrMeta+z");
+}
+export async function redoComposerEdit(page: Page): Promise<void> {
+  await composerInput(page).press("ControlOrMeta+Shift+z");
+}
+
+/** Reuse the actual response Copy action and the browser's native paste. */
+export async function copyLatestTurnIntoComposer(page: Page): Promise<void> {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Copy turn", exact: true }).last().click();
+  await expect(page.getByRole("button", { name: "Copied", exact: true })).toBeVisible();
+  await composerInput(page).fill("");
+  await composerInput(page).press("ControlOrMeta+v");
 }

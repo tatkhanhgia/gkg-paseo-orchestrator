@@ -44,7 +44,7 @@ describe("bundled policy pack registry", () => {
     expect(first.owner.policyVersion).toBe(SLP_BUNDLED_POLICY_VERSION);
     expect(first.owner.generationDigest).toMatch(/^[a-f0-9]{64}$/u);
     expect(first.owner.generationDigest).toBe(
-      "a0f756cffceba7c767ae38fda6e171d6ba686e92c04ddb4e3ebd7bc62fc94cad",
+      "c80c9b8bddf222e6853a45f09192ce4cd5f11cc73ce02b641e63868a9a26b0be",
     );
     // Superseded by the Project Harness admission and test-proof mandate additions.
     expect(first.owner.generationDigest).not.toBe(
@@ -61,6 +61,23 @@ describe("bundled policy pack registry", () => {
     expect(
       first.contribution.eventPolicies[0]?.enabled({ PASEO_DISABLE_SLP_ATTENTION_POLICY: "1" }),
     ).toBe(false);
+  });
+
+  // Each digest is the owner a shipped release recorded on its role bindings.
+  test.each([
+    ["0.13.2-paseo.5", "a0f756cffceba7c767ae38fda6e171d6ba686e92c04ddb4e3ebd7bc62fc94cad"],
+    ["0.8.0-paseo.4", "1aedb08557a78cf64b4826b91a20aa33dde61131ff431350a847fde4c0482c49"],
+    ["0.8.0-paseo.2", "7a9e09536c571e0d94bd7455926373da351f2c66ed3295342da542c82075fb01"],
+  ])("still resolves a binding created by release %s", (_release, generationDigest) => {
+    const registry = createDefaultSlpBundledPolicyRegistry();
+    const owner = {
+      kind: "plugin" as const,
+      pluginId: "slp",
+      generationDigest,
+      policyVersion: SLP_BUNDLED_POLICY_VERSION,
+    };
+
+    expect(registry.resolvePinned(owner).owner).toEqual(owner);
   });
 
   test("fails closed for a removed historical generation with no compatibility fallback", () => {

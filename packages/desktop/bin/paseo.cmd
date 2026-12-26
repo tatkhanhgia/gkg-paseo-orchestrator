@@ -13,9 +13,6 @@ set "ELECTRON_RUN_AS_NODE=1"
 set "PASEO_NODE_ENV=production"
 set "PASEO_BEADS_CENTRAL_SIDECAR=%RESOURCES_DIR%\beads-central\beads-central.exe"
 set "PASEO_BEADS_CENTRAL_BD_BIN=%RESOURCES_DIR%\beads-central\bin\bd.exe"
-rem PASEO_DESKTOP_MANAGED marks daemons started through this bundled CLI as
-rem desktop-managed, so the desktop app restarts them when it upgrades.
-set "PASEO_DESKTOP_MANAGED=1"
 set "PASEO_CLI=%~f0"
 "%APP_EXECUTABLE%" --disable-warning=DEP0040 "%RESOURCES_DIR%\app.asar.unpacked\dist\daemon\node-entrypoint-runner.js" node-script "%RESOURCES_DIR%\app.asar\node_modules\@getpaseo\cli\dist\index.js" %*
 exit /b %errorlevel%

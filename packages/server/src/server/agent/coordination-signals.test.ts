@@ -50,7 +50,7 @@ function createScenario(
   const dependencies: CoordinationSignalDependencies = {
     agentStorage: {
       get: vi.fn(async (id: string) => (id === agentId ? record : null)),
-      list: vi.fn(async () => [record]),
+      listAll: vi.fn(async () => [record]),
       upsert: vi.fn(async (next: StoredAgentRecord) => {
         record = next;
       }),

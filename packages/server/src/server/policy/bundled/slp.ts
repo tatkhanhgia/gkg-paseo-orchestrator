@@ -63,6 +63,7 @@ import { SLP_FINISH_NOTIFICATION_POLICY_VERSION } from "./slp/finish-notificatio
 import {
   RETAINED_SLP_GENERATIONS,
   registerRetainedSlpGeneration,
+  retainedRoleTools,
   type RetainedSlpGeneration,
 } from "./slp/retained-generations.js";
 import type { AgentEventPolicy } from "../../agent/event-policy-runtime.js";
@@ -100,6 +101,8 @@ interface CanonicalSlpArtifactOverrides {
   getRoleDefinition?: (roleId: PaseoRoleId) => FoundationRoleDefinition;
   /** `null` reproduces a generation that shipped before the mandate table existed. */
   roleInstructionMandates?: SlpRoleInstructionMandates | null;
+  /** Reproduces a generation that shipped with fewer role tools. */
+  roleTools?: typeof retainedRoleTools;
 }
 
 function canonicalSlpArtifactBytes(overrides: CanonicalSlpArtifactOverrides = {}): string {
@@ -107,6 +110,7 @@ function canonicalSlpArtifactBytes(overrides: CanonicalSlpArtifactOverrides = {}
     overrides.roleInstructionMandates === null
       ? undefined
       : (overrides.roleInstructionMandates ?? SLP_ROLE_INSTRUCTION_MANDATES);
+  const roleTools = overrides.roleTools;
   return JSON.stringify({
     manifest: { id: "slp", abiVersion: 1, policyVersion: SLP_BUNDLED_POLICY_VERSION },
     roleContractVersion: PASEO_ROLE_CONTRACT_VERSION,
@@ -117,8 +121,8 @@ function canonicalSlpArtifactBytes(overrides: CanonicalSlpArtifactOverrides = {}
     executionProfiles: FOUNDATION_EXECUTION_PROFILE_IDS.map((profileId) =>
       getFoundationExecutionProfileDefinition(profileId),
     ),
-    roleToolCeilings: ROLE_TOOL_CEILINGS,
-    roleDefaultTools: ROLE_DEFAULT_TOOLS,
+    roleToolCeilings: roleTools ? roleTools(ROLE_TOOL_CEILINGS) : ROLE_TOOL_CEILINGS,
+    roleDefaultTools: roleTools ? roleTools(ROLE_DEFAULT_TOOLS) : ROLE_DEFAULT_TOOLS,
     roleProfilePolicyVersion: ROLE_PROFILE_POLICY_VERSION,
     executionProfilePolicyVersion: SLP_EXECUTION_PROFILE_POLICY_VERSION,
     councilPolicyVersion: SLP_COUNCIL_POLICY_VERSION,
@@ -137,7 +141,10 @@ function canonicalSlpArtifactBytes(overrides: CanonicalSlpArtifactOverrides = {}
 /** Current source reduced to what a retained generation shipped. See `RETAINED_SLP_GENERATIONS`. */
 function retainedSlpArtifactBytes(retained: RetainedSlpGeneration): string {
   return canonicalSlpArtifactBytes({
-    getRoleDefinition: getPreCouncilTriggerFoundationRoleDefinition,
+    roleTools: retainedRoleTools,
+    ...(retained.withCouncilTrigger
+      ? {}
+      : { getRoleDefinition: getPreCouncilTriggerFoundationRoleDefinition }),
     ...(retained.withRoleInstructionMandates ? {} : { roleInstructionMandates: null }),
   });
 }
@@ -145,10 +152,12 @@ function retainedSlpArtifactBytes(retained: RetainedSlpGeneration): string {
 function retainedSlpRoleBindingPolicy(
   retained: RetainedSlpGeneration,
 ): RoleBindingPolicyContribution<string> {
-  const policy = {
-    ...SLP_ROLE_BINDING_POLICY,
-    getRoleDefinition: getPreCouncilTriggerFoundationRoleDefinition,
-  };
+  const policy = retained.withCouncilTrigger
+    ? SLP_ROLE_BINDING_POLICY
+    : {
+        ...SLP_ROLE_BINDING_POLICY,
+        getRoleDefinition: getPreCouncilTriggerFoundationRoleDefinition,
+      };
   return retained.withRoleInstructionMandates
     ? withRoleInstructionMandates(policy, SLP_ROLE_INSTRUCTION_MANDATES)
     : policy;

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { router } from "expo-router";
-import { ListChecks, Plus, RotateCw, ShieldCheck } from "lucide-react-native";
+import ListChecks from "lucide-react-native/icons/list-checks";
+import Plus from "lucide-react-native/icons/plus";
+import RotateCw from "lucide-react-native/icons/rotate-cw";
+import ShieldCheck from "lucide-react-native/icons/shield-check";
 import { Pressable, ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type {

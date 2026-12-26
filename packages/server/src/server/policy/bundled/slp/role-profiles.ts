@@ -45,6 +45,11 @@ export const ROLE_TOOL_CEILINGS = {
     "cancel_agent",
     "archive_agent",
     "get_agent_activity",
+    "subscribe_agent",
+    "unsubscribe_agent",
+    "list_agent_subscriptions",
+    "subscribe_change_request",
+    "unsubscribe_change_request",
     "create_room",
     "start_council",
     "record_council_seat",
@@ -91,6 +96,9 @@ export const ROLE_TOOL_CEILINGS = {
     "get_agent_checkpoint",
     "list_agents",
     "get_agent_activity",
+    "subscribe_agent",
+    "unsubscribe_agent",
+    "list_agent_subscriptions",
     "read_room",
     "list_pending_permissions",
     "list_terminals",
@@ -118,7 +126,14 @@ export const ROLE_TOOL_CEILINGS = {
 const DEFAULT_DISABLED_ROLE_TOOLS = {
   lead: new Set(["signal_agent", "prepare_lead_handoff", "transition_lead_handoff"]),
   peer: new Set<string>(),
-  supervisor: new Set(["create_agent", "send_agent_prompt", "signal_agent"]),
+  supervisor: new Set([
+    "create_agent",
+    "send_agent_prompt",
+    "signal_agent",
+    "subscribe_agent",
+    "unsubscribe_agent",
+    "list_agent_subscriptions",
+  ]),
 } as const satisfies Record<PaseoRoleId, ReadonlySet<string>>;
 
 export const ROLE_DEFAULT_TOOLS = Object.fromEntries(

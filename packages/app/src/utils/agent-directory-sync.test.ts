@@ -4,22 +4,8 @@ import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import type { AgentPermissionRequest } from "@getpaseo/protocol/agent-types";
 import { useSessionStore } from "@/stores/session-store";
-import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
-import { isAgentArchiving, setAgentArchiving } from "@/hooks/use-archive-agent";
-import { queryClient } from "@/data/query-client";
 import { createUserMessage } from "@/types/stream";
-import { AgentStoreProjection } from "@/runtime/directory-sync/internal/agent-store";
-
-function replaceFetchedAgentDirectory(input: { serverId: string; entries: FetchAgentsEntry[] }) {
-  return new AgentStoreProjection(input.serverId).replaceFetched(input.entries);
-}
-
-function applyAgentDirectoryDelta(input: {
-  serverId: string;
-  delta: Parameters<AgentStoreProjection["applyDelta"]>[0];
-}) {
-  return new AgentStoreProjection(input.serverId).applyDelta(input.delta);
-}
+import { AgentDirectoryReplica } from "@/runtime/directory-sync/agent-replica";
 
 function createAgentPayload(
   input: Partial<Omit<AgentSnapshotPayload, "labels">> & {
@@ -53,6 +39,7 @@ function createAgentPayload(
     ...(input.roleBinding ? { roleBinding: input.roleBinding } : {}),
     ...(input.launchContract ? { launchContract: input.launchContract } : {}),
     ...(input.coordinationSignals ? { coordinationSignals: input.coordinationSignals } : {}),
+    archivedAt: input.archivedAt ?? null,
   };
 }
 
@@ -145,7 +132,7 @@ describe("message submission authority", () => {
     store.initializeSession(serverId, null as unknown as DaemonClient);
     const clientMessageId = beginPendingSubmission(serverId, agentId);
     const agent = createAgentPayload({ id: agentId, status: "running" });
-    new AgentStoreProjection(serverId).applyDelta({
+    new AgentDirectoryReplica(serverId, () => undefined).applyDelta({
       kind: "upsert",
       agent,
       project: createEntry(agent).project,
@@ -202,10 +189,10 @@ describe("replaceFetchedAgentDirectory", () => {
     const serverId = "server-foundation-receipts-snapshot";
     const store = useSessionStore.getState();
     store.initializeSession(serverId, null as unknown as DaemonClient);
+    const replica = new AgentDirectoryReplica(serverId, () => undefined);
 
-    replaceFetchedAgentDirectory({
-      serverId,
-      entries: [
+    replica.commitSnapshot(
+      [
         createEntry(
           createAgentPayload({
             id: "peer-agent",
@@ -214,10 +201,10 @@ describe("replaceFetchedAgentDirectory", () => {
           }),
         ),
       ],
-    });
-    replaceFetchedAgentDirectory({
-      serverId,
-      entries: [
+      [],
+    );
+    replica.commitSnapshot(
+      [
         createEntry(
           createAgentPayload({
             id: "peer-agent",
@@ -225,7 +212,8 @@ describe("replaceFetchedAgentDirectory", () => {
           }),
         ),
       ],
-    });
+      [],
+    );
 
     expect(store.getSession(serverId)?.agents.get("peer-agent")).toEqual(
       expect.objectContaining({
@@ -240,27 +228,22 @@ describe("replaceFetchedAgentDirectory", () => {
     const serverId = "server-foundation-receipts-delta";
     const store = useSessionStore.getState();
     store.initializeSession(serverId, null as unknown as DaemonClient);
+    const replica = new AgentDirectoryReplica(serverId, () => undefined);
     const initial = createAgentPayload({
       id: "peer-agent",
       roleBinding: roleBindingReceipt,
       launchContract: launchContractReceipt,
     });
-    applyAgentDirectoryDelta({
-      serverId,
-      delta: { kind: "upsert", agent: initial, project: createEntry(initial).project },
-    });
+    replica.applyDelta({ kind: "upsert", agent: initial, project: createEntry(initial).project });
     const compactUpdate = createAgentPayload({
       id: "peer-agent",
       status: "idle",
       updatedAt: "2026-08-20T00:02:00.000Z",
     });
-    applyAgentDirectoryDelta({
-      serverId,
-      delta: {
-        kind: "upsert",
-        agent: compactUpdate,
-        project: createEntry(compactUpdate).project,
-      },
+    replica.applyDelta({
+      kind: "upsert",
+      agent: compactUpdate,
+      project: createEntry(compactUpdate).project,
     });
 
     expect(store.getSession(serverId)?.agents.get("peer-agent")).toEqual(
@@ -276,10 +259,10 @@ describe("replaceFetchedAgentDirectory", () => {
     const serverId = "server-coordination-signals-snapshot";
     const store = useSessionStore.getState();
     store.initializeSession(serverId, null as unknown as DaemonClient);
+    const replica = new AgentDirectoryReplica(serverId, () => undefined);
 
-    replaceFetchedAgentDirectory({
-      serverId,
-      entries: [
+    replica.commitSnapshot(
+      [
         createEntry(
           createAgentPayload({
             id: "peer-agent",
@@ -287,10 +270,10 @@ describe("replaceFetchedAgentDirectory", () => {
           }),
         ),
       ],
-    });
-    replaceFetchedAgentDirectory({
-      serverId,
-      entries: [
+      [],
+    );
+    replica.commitSnapshot(
+      [
         createEntry(
           createAgentPayload({
             id: "peer-agent",
@@ -298,7 +281,8 @@ describe("replaceFetchedAgentDirectory", () => {
           }),
         ),
       ],
-    });
+      [],
+    );
 
     expect(store.getSession(serverId)?.agents.get("peer-agent")).toEqual(
       expect.objectContaining({
@@ -314,9 +298,10 @@ describe("replaceFetchedAgentDirectory", () => {
     store.initializeSession(serverId, null as unknown as DaemonClient);
     store.setInitializingAgents(serverId, new Map([["agent", true]]));
 
-    new AgentStoreProjection(serverId).replaceFetched([
-      createEntry(createAgentPayload({ id: "agent" })),
-    ]);
+    new AgentDirectoryReplica(serverId, () => undefined).commitSnapshot(
+      [createEntry(createAgentPayload({ id: "agent" }))],
+      [],
+    );
 
     expect(useSessionStore.getState().sessions[serverId]?.initializingAgents.get("agent")).toBe(
       true,
@@ -329,24 +314,30 @@ describe("replaceFetchedAgentDirectory", () => {
     const store = useSessionStore.getState();
     store.initializeSession(serverId, null as unknown as DaemonClient);
 
-    const projection = new AgentStoreProjection(serverId);
-    projection.replaceFetched([
-      createEntry(
-        createAgentPayload({
-          id: "child-1",
-          labels: { [PARENT_AGENT_ID_LABEL]: "parent-a" },
-        }),
-      ),
-    ]);
+    const replica = new AgentDirectoryReplica(serverId, () => undefined);
+    replica.commitSnapshot(
+      [
+        createEntry(
+          createAgentPayload({
+            id: "child-1",
+            labels: { [PARENT_AGENT_ID_LABEL]: "parent-a" },
+          }),
+        ),
+      ],
+      [],
+    );
 
-    projection.replaceFetched([
-      createEntry(
-        createAgentPayload({
-          id: "child-1",
-          labels: { [PARENT_AGENT_ID_LABEL]: "parent-b" },
-        }),
-      ),
-    ]);
+    replica.commitSnapshot(
+      [
+        createEntry(
+          createAgentPayload({
+            id: "child-1",
+            labels: { [PARENT_AGENT_ID_LABEL]: "parent-b" },
+          }),
+        ),
+      ],
+      [],
+    );
 
     expect(
       useSessionStore.getState().sessions[serverId]?.agents.get("child-1")?.parentAgentId,
@@ -362,16 +353,8 @@ describe("replaceFetchedAgentDirectory", () => {
       const agentId = "removed-agent";
       const store = useSessionStore.getState();
       store.initializeSession(serverId, null as unknown as DaemonClient);
-      const agent = {
-        ...normalizeAgentSnapshot(createAgentPayload({ id: agentId }), serverId),
-        projectPlacement: null,
-      };
-      store.setAgents(serverId, new Map([[agentId, agent]]));
-      store.setAgentDetails(serverId, new Map([[agentId, agent]]));
-      store.setQueuedMessages(
-        serverId,
-        new Map([[agentId, [{ id: "queued", text: "next", attachments: [] }]]]),
-      );
+      const replica = new AgentDirectoryReplica(serverId, () => undefined);
+      replica.acceptFetched(createEntry(createAgentPayload({ id: agentId })));
       store.setAgentTimelineCursor(
         serverId,
         new Map([[agentId, { epoch: "epoch", startSeq: 1, endSeq: 2 }]]),
@@ -381,29 +364,23 @@ describe("replaceFetchedAgentDirectory", () => {
         new Map([["permission", { key: "permission", agentId, request: null as never }]]),
       );
       store.setInitializingAgents(serverId, new Map([[agentId, true]]));
-      setAgentArchiving({ queryClient, serverId, agentId, isArchiving: true });
 
-      const projection = new AgentStoreProjection(serverId);
-      if (kind === "directory") projection.applyDelta({ kind: "remove", agentId });
-      else projection.remove(agentId);
+      if (kind === "directory") replica.applyDelta({ kind: "remove", agentId });
+      else replica.remove(agentId);
 
       const session = useSessionStore.getState().sessions[serverId];
       expect({
         agents: session?.agents.has(agentId),
         details: session?.agentDetails.has(agentId),
-        queued: session?.queuedMessages.has(agentId),
         cursor: session?.agentTimelineCursor.has(agentId),
         permissions: session?.pendingPermissions.size,
         initializing: session?.initializingAgents.has(agentId),
-        archivePending: isAgentArchiving({ queryClient, serverId, agentId }),
       }).toEqual({
         agents: false,
         details: false,
-        queued: false,
         cursor: kind === "directory",
         permissions: 0,
         initializing: false,
-        archivePending: false,
       });
 
       store.clearSession(serverId);
@@ -415,25 +392,17 @@ describe("replaceFetchedAgentDirectory", () => {
     const agentId = "archived-agent";
     const store = useSessionStore.getState();
     store.initializeSession(serverId, null as unknown as DaemonClient);
-    const activeAgent = {
-      ...normalizeAgentSnapshot(createAgentPayload({ id: agentId }), serverId),
-      projectPlacement: null,
-    };
-    const archivedAgent = {
-      ...activeAgent,
-      archivedAt: new Date("2026-08-18T09:35:52.809Z"),
-    };
-    store.setAgents(serverId, new Map([[agentId, activeAgent]]));
-    store.setAgentDetails(serverId, new Map([[agentId, archivedAgent]]));
+    const replica = new AgentDirectoryReplica(serverId, () => undefined);
+    const active = createAgentPayload({ id: agentId });
+    const archivedAt = "2026-08-18T09:35:52.809Z";
+    replica.applyDelta({ kind: "upsert", agent: active, project: createEntry(active).project });
+    replica.acceptFetched(createEntry(createAgentPayload({ id: agentId, archivedAt })));
 
-    applyAgentDirectoryDelta({
-      serverId,
-      delta: { kind: "remove", agentId, reason: "archived" },
-    });
+    replica.applyDelta({ kind: "remove", agentId, reason: "archived" });
 
     const session = useSessionStore.getState().sessions[serverId];
     expect(session?.agents.has(agentId)).toBe(false);
-    expect(session?.agentDetails.get(agentId)?.archivedAt).toEqual(archivedAgent.archivedAt);
+    expect(session?.agentDetails.get(agentId)?.archivedAt).toEqual(new Date(archivedAt));
 
     store.clearSession(serverId);
   });
@@ -476,16 +445,15 @@ describe("replaceFetchedAgentDirectory", () => {
       lastUsage: { inputTokens: 10, outputTokens: 5 },
       pendingPermissions: [permission("current-permission")],
     });
-    const projection = new AgentStoreProjection(serverId);
-    projection.applyDelta({
+    const replica = new AgentDirectoryReplica(serverId, () => undefined);
+    replica.applyDelta({
       kind: "upsert",
       agent: current,
       project: createEntry(current).project,
     });
     store.flushAgentLastActivity();
-    setAgentArchiving({ queryClient, serverId, agentId, isArchiving: true });
 
-    const staleResult = projection.applyDelta({
+    replica.applyDelta({
       kind: "upsert",
       agent: {
         ...current,
@@ -507,22 +475,59 @@ describe("replaceFetchedAgentDirectory", () => {
       status: agent?.status,
       usage: agent?.lastUsage,
       workspaceId: agent?.workspaceId,
-      stoppedRunning: staleResult.stoppedRunning,
       permissions: Array.from(state.sessions[serverId]?.pendingPermissions.values() ?? []).map(
         ({ request }) => request.id,
       ),
-      archivePending: isAgentArchiving({ queryClient, serverId, agentId }),
       activity: state.agentLastActivity.get(agentId)?.toISOString(),
     }).toEqual({
       title: "current",
       status: "running",
       usage: { inputTokens: 20, outputTokens: 8 },
       workspaceId: "legacy-workspace",
-      stoppedRunning: false,
       permissions: ["current-permission"],
-      archivePending: true,
       activity: "2026-07-12T11:00:00.000Z",
     });
+
+    store.clearSession(serverId);
+  });
+
+  it("preserves archived agentDetails across directory removes and clears them on unarchive upsert or entity remove", () => {
+    const serverId = "server-archived-details";
+    const agentId = "archived-agent";
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, null as unknown as DaemonClient);
+    const archivedPayload = createAgentPayload({
+      id: agentId,
+      archivedAt: "2026-04-20T00:05:00.000Z",
+    });
+
+    const replica = new AgentDirectoryReplica(serverId, () => undefined);
+    replica.acceptFetched(createEntry(archivedPayload));
+    replica.applyDelta({ kind: "remove", agentId });
+
+    expect(useSessionStore.getState().sessions[serverId]?.agentDetails.get(agentId)?.id).toBe(
+      agentId,
+    );
+
+    const activePayload = createAgentPayload({
+      id: agentId,
+      archivedAt: null,
+      updatedAt: "2026-04-20T00:06:00.000Z",
+    });
+    replica.applyDelta({
+      kind: "upsert",
+      agent: activePayload,
+      project: createEntry(activePayload).project,
+    });
+
+    const afterUnarchive = useSessionStore.getState().sessions[serverId];
+    expect(afterUnarchive?.agents.get(agentId)?.archivedAt).toBeNull();
+    expect(afterUnarchive?.agentDetails.has(agentId)).toBe(false);
+
+    // True entity deletion still removes archived agentDetails.
+    replica.acceptFetched(createEntry(archivedPayload));
+    replica.remove(agentId);
+    expect(useSessionStore.getState().sessions[serverId]?.agentDetails.has(agentId)).toBe(false);
 
     store.clearSession(serverId);
   });

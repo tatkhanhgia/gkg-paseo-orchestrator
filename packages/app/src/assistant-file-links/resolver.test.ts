@@ -7,12 +7,14 @@ import {
   classifyForResolution,
   fetchDaemonResolution,
   getAssistantFileLinkToken,
+  resolveMissingNestedRelativeFile,
   UnresolvedFileLinkError,
   type AssistantFileLinkContext,
   type DirectorySuggestionEntry,
   type DirectorySuggestionResult,
   type GetDirectorySuggestions,
 } from "./resolver";
+import { classifyAssistantFileLink } from "./parse";
 
 const CONTEXT: AssistantFileLinkContext = {
   workspaceRoot: "/Users/test/project",
@@ -43,6 +45,27 @@ it.each([
     ).toMatchObject({
       kind: "resolved",
       value: { kind: "file", target: { path: expected } },
+    });
+  },
+);
+
+it.each([
+  ["sandbox:/tmp/paseo-link-repro/guide.md", "/tmp/paseo-link-repro/guide.md"],
+  ["sandbox:/tmp/paseo-link-repro/my%20guide.md", "/tmp/paseo-link-repro/my guide.md"],
+  ["sandbox:/repo/src/app.ts#L12", "/repo/src/app.ts"],
+])("opens the absolute path behind the Codex link %s", (href, expected) => {
+  expect(classifyForResolution({ href }, { workspaceRoot: "/repo" })).toMatchObject({
+    kind: "resolved",
+    value: { kind: "file", target: { path: expected } },
+  });
+});
+
+it.each(["sandbox:relative/guide.md", "sandbox://host/guide.md"])(
+  "keeps %s external because it is not sandbox:/ plus an absolute path",
+  (href) => {
+    expect(classifyForResolution({ href }, { workspaceRoot: "/repo" })).toMatchObject({
+      kind: "resolved",
+      value: { kind: "external", url: href },
     });
   },
 );
@@ -350,6 +373,29 @@ describe("classifyForResolution", () => {
       },
     });
   });
+
+  it.each([
+    ["C:/paseo-link-test/claude code", "C:/repo", "C:/paseo-link-test/claude code"],
+    ["/tmp/my folder", "/Users/test/project", "/tmp/my folder"],
+    ["docs/my file.md", "/Users/test/project", "/Users/test/project/docs/my file.md"],
+  ])(
+    "opens markdown link destinations written with spaces: %s",
+    (href, workspaceRoot, expected) => {
+      expect(classifyForResolution({ href }, { workspaceRoot })).toMatchObject({
+        kind: "resolved",
+        value: { kind: "file", target: { path: expected } },
+      });
+    },
+  );
+
+  it("ignores inline code containing spaces", () => {
+    const result = classifyForResolution(
+      { href: "my file.md", text: "my file.md", sourceType: "inline-code" },
+      CONTEXT,
+    );
+
+    expect(result).toEqual({ kind: "resolved", value: { kind: "ignored" } });
+  });
 });
 
 describe("fetchDaemonResolution", () => {
@@ -421,6 +467,193 @@ describe("fetchDaemonResolution", () => {
         getDirectorySuggestions: unavailableSuggestions,
       }),
     ).rejects.toEqual(new UnresolvedFileLinkError("dumm.md"));
+  });
+});
+
+describe("resolveMissingNestedRelativeFile", () => {
+  const target = {
+    raw: "schema/x.md:12-14",
+    path: "/Users/test/project/schema/x.md",
+    lineStart: 12,
+    lineEnd: 14,
+  };
+
+  it("does not search for a suffix behind a classified sandbox:/ link", async () => {
+    const { getDirectorySuggestions, searches } = suggestionsFromMap({
+      "schema/x.md": [{ path: "repo-a/schema/x.md", kind: "file" }],
+    });
+    const classified = classifyAssistantFileLink("sandbox:/Users/test/project/schema/x.md", {
+      workspaceRoot: "/Users/test/project",
+    });
+    if (classified?.kind !== "directFile") throw new Error("expected a direct file");
+
+    const result = await resolveMissingNestedRelativeFile({
+      target: classified.target,
+      workspaceRoot: "/Users/test/project",
+      getDirectorySuggestions,
+    });
+
+    expect(searches).toEqual([]);
+    expect(result).toEqual(classified.target);
+  });
+
+  it("opens a nested-repo suffix when the workspace-root path is missing", async () => {
+    const { getDirectorySuggestions, searches } = suggestionsFromMap({
+      "schema/x.md": [{ path: "repo-a/schema/x.md", kind: "file" }],
+    });
+
+    const result = await resolveMissingNestedRelativeFile({
+      target,
+      workspaceRoot: "/Users/test/project",
+      getDirectorySuggestions,
+    });
+
+    expect(searches).toEqual([
+      {
+        query: "schema/x.md",
+        cwd: "/Users/test/project",
+        matchMode: "suffix",
+        limit: 1,
+      },
+    ]);
+    expect(result).toEqual({
+      ...target,
+      path: "/Users/test/project/repo-a/schema/x.md",
+    });
+  });
+
+  it("keeps the exact workspace path when suggestions return that relative path", async () => {
+    const { getDirectorySuggestions } = suggestionsFromMap({
+      "schema/x.md": [{ path: "schema/x.md", kind: "file" }],
+    });
+
+    const result = await resolveMissingNestedRelativeFile({
+      target,
+      workspaceRoot: "/Users/test/project",
+      getDirectorySuggestions,
+    });
+
+    expect(result).toEqual(target);
+  });
+
+  it("keeps the original target when suggestions are empty", async () => {
+    const { getDirectorySuggestions } = suggestionsFromMap({});
+
+    await expect(
+      resolveMissingNestedRelativeFile({
+        target,
+        workspaceRoot: "/Users/test/project",
+        getDirectorySuggestions,
+      }),
+    ).resolves.toEqual(target);
+  });
+
+  it("keeps the original target when the daemon throws", async () => {
+    await expect(
+      resolveMissingNestedRelativeFile({
+        target,
+        workspaceRoot: "/Users/test/project",
+        getDirectorySuggestions: unavailableSuggestions,
+      }),
+    ).resolves.toEqual(target);
+  });
+
+  it.each([
+    ["a bare filename", { ...target, path: "/Users/test/project/file.ts" }],
+    ["a path outside the workspace", { ...target, path: "/tmp/schema/x.md" }],
+    ["a home-relative path", { ...target, path: "~/schema/x.md" }],
+  ])("does not search %s", async (_label, candidate) => {
+    const { getDirectorySuggestions, searches } = suggestionsFromMap({
+      "schema/x.md": [{ path: "repo-a/schema/x.md", kind: "file" }],
+    });
+
+    const result = await resolveMissingNestedRelativeFile({
+      target: candidate,
+      workspaceRoot: "/Users/test/project",
+      getDirectorySuggestions,
+    });
+
+    expect(searches).toEqual([]);
+    expect(result).toEqual(candidate);
+  });
+
+  it("does not search when the workspace root is blank", async () => {
+    const { getDirectorySuggestions, searches } = suggestionsFromMap({});
+
+    const result = await resolveMissingNestedRelativeFile({
+      target,
+      workspaceRoot: "   ",
+      getDirectorySuggestions,
+    });
+
+    expect(searches).toEqual([]);
+    expect(result).toEqual(target);
+  });
+
+  it.each([
+    ["/Users/test/project/schema/x.md", "/Users/test/project"],
+    ["file:///Users/test/project/schema/x.md", "/Users/test/project"],
+    ["C:/repo/schema/x.md", "C:/repo"],
+    ["\\\\server\\share\\schema\\x.md", "//server/share"],
+  ])("keeps absolute destination %s", async (raw, workspaceRoot) => {
+    const { getDirectorySuggestions, searches } = suggestionsFromMap({
+      "schema/x.md": [{ path: "repo-a/schema/x.md", kind: "file" }],
+    });
+    const absoluteTarget = { raw, path: `${workspaceRoot}/schema/x.md` };
+    await expect(
+      resolveMissingNestedRelativeFile({
+        target: absoluteTarget,
+        workspaceRoot,
+        getDirectorySuggestions,
+      }),
+    ).resolves.toEqual(absoluteTarget);
+    expect(searches).toEqual([]);
+  });
+
+  it.each(["docs/guides", "./docs/guides", "docs/guides/"])(
+    "keeps folder href %s direct",
+    async (raw) => {
+      const { getDirectorySuggestions, searches } = suggestionsFromMap({
+        "docs/guides": [{ path: "repo-a/docs/guides", kind: "file" }],
+      });
+      const folderTarget = { raw, path: "/Users/test/project/docs/guides" };
+      await expect(
+        resolveMissingNestedRelativeFile({
+          target: folderTarget,
+          workspaceRoot: "/Users/test/project",
+          getDirectorySuggestions,
+        }),
+      ).resolves.toEqual(folderTarget);
+      expect(searches).toEqual([]);
+    },
+  );
+
+  it("normalizes a Windows workspace root before the suffix lookup", async () => {
+    const windowsTarget = {
+      raw: "schema/x.md",
+      path: "C:\\repo\\schema\\x.md",
+      lineStart: undefined,
+      lineEnd: undefined,
+    };
+    const { getDirectorySuggestions, searches } = suggestionsFromMap({
+      "schema/x.md": [{ path: "repo-a/schema/x.md", kind: "file" }],
+    });
+
+    const result = await resolveMissingNestedRelativeFile({
+      target: windowsTarget,
+      workspaceRoot: "C:\\repo\\",
+      getDirectorySuggestions,
+    });
+
+    expect(searches).toEqual([
+      {
+        query: "schema/x.md",
+        cwd: "C:\\repo\\",
+        matchMode: "suffix",
+        limit: 1,
+      },
+    ]);
+    expect(result.path).toBe("C:/repo/repo-a/schema/x.md");
   });
 });
 

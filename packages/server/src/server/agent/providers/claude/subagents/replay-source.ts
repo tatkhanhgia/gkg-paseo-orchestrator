@@ -3,7 +3,10 @@ import { z } from "zod";
 import type { AgentTimelineItem } from "../../../agent-sdk-types.js";
 import { normalizeProviderReplayTimestamp } from "../../../provider-history-timestamps.js";
 import type { ProviderSubagentStatus } from "../../../provider-subagents/store.js";
+import { isClaudeInterruptPlaceholderText } from "../interrupt-placeholder.js";
 import { resolveObservedClaudeModelId } from "../models.js";
+import { isClaudeSubagentHandbackToolName } from "../subagent-handback.js";
+import type { ClaudeRestoredSubagent } from "./live-source.js";
 import type { SubagentObservation } from "./observation.js";
 import { buildClaudeSubagentSubtitle, type ClaudeSubagentUsage } from "./presentation.js";
 
@@ -22,6 +25,8 @@ const ClaudeSubagentMetaSchema = z.object({
   description: z.string().optional().catch(undefined),
   toolUseId: z.string().optional().catch(undefined),
   spawnDepth: z.number().optional().catch(undefined),
+  /** Claude Code sets this once the child's run has ended. */
+  finished: z.boolean().optional().catch(undefined),
 });
 
 export type ClaudeSubagentMeta = z.infer<typeof ClaudeSubagentMetaSchema>;
@@ -45,7 +50,8 @@ export function parseClaudeSubagentMeta(contents: string): ClaudeSubagentMeta | 
     meta.agentType !== undefined ||
     meta.description !== undefined ||
     meta.toolUseId !== undefined ||
-    meta.spawnDepth !== undefined;
+    meta.spawnDepth !== undefined ||
+    meta.finished !== undefined;
   return hasAnyField ? meta : null;
 }
 
@@ -130,7 +136,7 @@ function readUsage(entry: ClaudeReplayEntry): ClaudeSubagentUsage | null {
 export interface ClaudeReplaySubagentInput {
   agentId: string;
   meta: ClaudeSubagentMeta | null;
-  entries: Iterable<ClaudeReplayEntry>;
+  entries: Iterable<ClaudeReplayEntry> | AsyncIterable<ClaudeReplayEntry>;
   /** Task declarations made by this subagent, used to attach its direct children. */
   parentFacts?: ClaudeReplayParentFacts;
 }
@@ -139,9 +145,12 @@ export interface ClaudeReplayParentFacts {
   /** Task `tool_use` id -> identity declared in the parent's tool input. */
   toolCalls: ReadonlyMap<string, { title?: string; description?: string }>;
   /** agentId -> tool call, recovered by scraping tool-result text. Legacy fallback only. */
-  linksByAgentId: ReadonlyMap<string, { toolCallId: string; failed: boolean }>;
-  /** Task `tool_use` id -> outcome. Usable once meta.json supplies the link directly. */
-  outcomesByToolCallId: ReadonlyMap<string, { failed: boolean }>;
+  linksByAgentId: ReadonlyMap<string, { toolCallId: string }>;
+  /**
+   * Task `tool_use` id -> outcome, whichever way the child was linked. A background launch has
+   * none: its immediate result only says the child started.
+   */
+  outcomesByToolCallId: ReadonlyMap<string, { status: ProviderSubagentStatus }>;
 }
 
 interface ParentLink {
@@ -177,27 +186,14 @@ function resolveParentLink(
   parent: ClaudeReplayParentFacts,
 ): ParentLink | null {
   const metaToolUseId = subagent.meta?.toolUseId?.trim();
-  if (metaToolUseId && parent.toolCalls.has(metaToolUseId)) {
-    const outcome = parent.outcomesByToolCallId.get(metaToolUseId);
-    let status: ProviderSubagentStatus | null = null;
-    if (outcome) status = outcome.failed ? "failed" : "completed";
-    return {
-      id: metaToolUseId,
-      toolCallId: metaToolUseId,
-      status,
-    };
-  }
+  const toolCallId =
+    metaToolUseId && parent.toolCalls.has(metaToolUseId)
+      ? metaToolUseId
+      : parent.linksByAgentId.get(subagent.agentId)?.toolCallId;
+  if (!toolCallId || !parent.toolCalls.has(toolCallId)) return null;
 
-  const scraped = parent.linksByAgentId.get(subagent.agentId);
-  if (scraped && parent.toolCalls.has(scraped.toolCallId)) {
-    return {
-      id: scraped.toolCallId,
-      toolCallId: scraped.toolCallId,
-      status: scraped.failed ? "failed" : "completed",
-    };
-  }
-
-  return null;
+  const status = parent.outcomesByToolCallId.get(toolCallId)?.status ?? null;
+  return { id: toolCallId, toolCallId, status };
 }
 
 /**
@@ -250,13 +246,14 @@ function observeSubtitle(
   };
 }
 
-function observeSubagent(
+async function observeSubagent(
   subagent: ClaudeReplaySubagentInput,
   parent: ClaudeReplayParentFacts,
-  convertEntry: (entry: ClaudeReplayEntry) => AgentTimelineItem[],
+  convertEntry: (entry: ClaudeReplayEntry) => AgentTimelineItem[] | Promise<AgentTimelineItem[]>,
   toolOwners: Map<string, string>,
+  restored: ClaudeRestoredSubagent[],
   parentSubagentId?: string,
-): SubagentObservation[] {
+): Promise<SubagentObservation[]> {
   const link = resolveParentLink(subagent, parent);
   if (!link) return [];
   const toolCall = parent.toolCalls.get(link.toolCallId);
@@ -266,37 +263,36 @@ function observeSubagent(
   let firstTimestamp: string | null = null;
   let lastTimestamp: string | null = null;
   let seenEntry = false;
-  let childTerminalStatus: ProviderSubagentStatus | null = null;
+  let childTail: ChildTail = { status: null, handback: null };
 
   // Consume each source once for presentation and timeline; keep no raw transcript records.
-  for (const entry of subagent.entries) {
+  for await (const entry of subagent.entries) {
     const timestamp = normalizeProviderReplayTimestamp(entry.timestamp);
     if (!seenEntry) firstTimestamp = timestamp;
     seenEntry = true;
     lastTimestamp = timestamp;
     Object.assign(runtime, readRuntime(entry));
     usage = readUsage(entry) ?? usage;
-    if (entry.type === "assistant") {
-      childTerminalStatus = entry.message?.stop_reason === "end_turn" ? "completed" : null;
-    }
+    childTail = readChildTail(entry, childTail);
     recordReplayToolOwners(toolOwners, entry, link.id);
-    for (const item of convertEntry(entry)) {
+    for (const item of await convertEntry(entry)) {
       timeline.push({ kind: "timeline", id: link.id, item, ...(timestamp ? { timestamp } : {}) });
     }
   }
   const observations = [
     declareSubagent(subagent, link, toolCall, parentSubagentId, firstTimestamp),
   ];
-  const subtitle = observeSubtitle(
-    link,
-    toolCall?.title ?? subagent.meta?.agentType,
-    runtime,
-    usage,
-    lastTimestamp,
-  );
+  const title = toolCall?.title ?? subagent.meta?.agentType;
+  // The agentId is the task_id Claude resumes this child under, so live can find it again.
+  restored.push({
+    taskId: subagent.agentId,
+    id: link.id,
+    presentation: { ...(title ? { title } : {}), ...runtime, ...(usage ? { usage } : {}) },
+  });
+  const subtitle = observeSubtitle(link, title, runtime, usage, lastTimestamp);
   if (subtitle) observations.push(subtitle);
   for (const observation of timeline) observations.push(observation);
-  const terminalStatus = link.status ?? childTerminalStatus;
+  const terminalStatus = link.status ?? readChildOutcome(childTail, subagent.meta);
   if (terminalStatus) {
     observations.push({
       kind: "status",
@@ -306,6 +302,80 @@ function observeSubagent(
     });
   }
   return observations;
+}
+
+/**
+ * What the child's transcript ends on. `handback` is set while its last act was a
+ * `SubagentHandback` call: Claude Code ends an auto-mode child's run with that call, so the last
+ * assistant entry has `stop_reason: "tool_use"` and never `"end_turn"`.
+ */
+interface ChildTail {
+  status: ProviderSubagentStatus | null;
+  handback: { callId: string; delivered: boolean } | null;
+}
+
+/** Advance the child's tail without retaining transcript entries. */
+function readChildTail(entry: ClaudeReplayEntry, previous: ChildTail): ChildTail {
+  if (entry.type === "assistant") {
+    if (entry.message?.stop_reason === "end_turn") return { status: "completed", handback: null };
+    const callId = readHandbackCallId(entry.message?.content);
+    return { status: null, handback: callId ? { callId, delivered: false } : null };
+  }
+  if (entry.type !== "user") return previous;
+  const texts = readUserTexts(entry);
+  if (texts.length === 0) return markHandbackDelivered(entry, previous);
+  return {
+    status: texts.some(isClaudeInterruptPlaceholderText) ? "canceled" : null,
+    handback: null,
+  };
+}
+
+function readHandbackCallId(content: unknown): string | null {
+  if (!Array.isArray(content)) return null;
+  for (const block of content) {
+    if (
+      block?.type === "tool_use" &&
+      isClaudeSubagentHandbackToolName(block.name) &&
+      typeof block.id === "string"
+    )
+      return block.id;
+  }
+  return null;
+}
+
+/** A handback whose result is an error did not hand anything back. */
+function markHandbackDelivered(entry: ClaudeReplayEntry, previous: ChildTail): ChildTail {
+  const { handback } = previous;
+  const content = entry.message?.content;
+  if (!handback || !Array.isArray(content)) return previous;
+  const result = content.find(
+    (block) => block?.type === "tool_result" && block.tool_use_id === handback.callId,
+  );
+  if (!result) return previous;
+  return { ...previous, handback: { ...handback, delivered: result.is_error !== true } };
+}
+
+/**
+ * A child whose run ended on a delivered handback is complete once its sidecar says it finished.
+ * The parent normally records that as a task notification, but it has none when the session
+ * ended before Claude wrote it.
+ */
+function readChildOutcome(
+  tail: ChildTail,
+  meta: ClaudeSubagentMeta | null,
+): ProviderSubagentStatus | null {
+  if (tail.status) return tail.status;
+  return meta?.finished === true && tail.handback?.delivered === true ? "completed" : null;
+}
+
+/** Tool results carry no user text and do not change the child's terminal status. */
+function readUserTexts(entry: ClaudeReplayEntry): string[] {
+  const content = entry.message?.content;
+  if (typeof content === "string") return [content];
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((block: { type?: unknown; text?: unknown } | null) =>
+    block?.type === "text" && typeof block.text === "string" ? [block.text] : [],
+  );
 }
 
 function recordReplayToolOwners(
@@ -320,13 +390,18 @@ function recordReplayToolOwners(
   }
 }
 
-export function observeReplaySubagents(input: {
+export async function observeReplaySubagents(input: {
   subagents: readonly ClaudeReplaySubagentInput[];
   parent: ClaudeReplayParentFacts;
-  convertEntry: (entry: ClaudeReplayEntry) => AgentTimelineItem[];
-}): { observations: SubagentObservation[]; toolOwners: ReadonlyMap<string, string> } {
+  convertEntry: (entry: ClaudeReplayEntry) => AgentTimelineItem[] | Promise<AgentTimelineItem[]>;
+}): Promise<{
+  observations: SubagentObservation[];
+  toolOwners: ReadonlyMap<string, string>;
+  restored: readonly ClaudeRestoredSubagent[];
+}> {
   const observations: SubagentObservation[] = [];
   const toolOwners = new Map<string, string>();
+  const restored: ClaudeRestoredSubagent[] = [];
   const unresolved = [...input.subagents].sort(
     (left, right) => (left.meta?.spawnDepth ?? 1) - (right.meta?.spawnDepth ?? 1),
   );
@@ -346,11 +421,12 @@ export function observeReplaySubagents(input: {
       const { ownerId, parent, link } = resolved;
 
       // Only proven descendants may own notifications; ambient sidecars cannot claim them.
-      for (const observation of observeSubagent(
+      for (const observation of await observeSubagent(
         subagent,
         parent,
         input.convertEntry,
         toolOwners,
+        restored,
         ownerId,
       )) {
         observations.push(observation);
@@ -360,7 +436,7 @@ export function observeReplaySubagents(input: {
       madeProgress = true;
     }
   }
-  return { observations, toolOwners };
+  return { observations, toolOwners, restored };
 }
 
 function resolveReplayOwner(

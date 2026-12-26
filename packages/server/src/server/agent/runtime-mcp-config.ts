@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { access, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 
@@ -8,7 +7,7 @@ import type { AgentSessionConfig, McpServerConfig } from "./agent-sdk-types.js";
 import { findExecutable } from "../../executable-resolution/executable-resolution.js";
 import { execCommand } from "../../utils/spawn.js";
 
-const PASEO_MCP_SERVER_NAME = "paseo";
+export const PASEO_MCP_SERVER_NAME = "paseo";
 const TRUSTED_SEMBLE_MCP_SERVER_NAME = "semble";
 const TRUSTED_SEMBLE_TOOLS = ["search", "find_related"] as const;
 const TRUSTED_SEMBLE_PACKAGE = "semble[mcp]==0.5.4";
@@ -19,6 +18,7 @@ const TRUSTED_SEMBLE_PREPARE_SCRIPT = [
   "from semble.index.dense import load_model",
   "load_model()",
 ].join("\n");
+const PASEO_MCP_PATHNAMES = new Set(["/_internal/mcp/agents", "/mcp/agents"]);
 const runtimePaseoMcpServers = new WeakSet<object>();
 const runtimeTrustedSembleMcpServers = new WeakSet<object>();
 
@@ -37,7 +37,11 @@ export async function resolveTrustedSembleRuntime(input: {
   const proxyPath =
     input.proxyPath ??
     fileURLToPath(new URL("../../../scripts/trusted-semble-proxy.mjs", import.meta.url));
-  if (!existsSync(proxyPath)) return null;
+  const proxyExists = await access(proxyPath).then(
+    () => true,
+    () => false,
+  );
+  if (!proxyExists) return null;
   const uvxPath = await (input.resolveExecutable ?? findExecutable)("uvx");
   if (!uvxPath) return null;
   const runtime = {
@@ -156,6 +160,11 @@ export function isRuntimePaseoMcpServer(config: McpServerConfig): boolean {
   return runtimePaseoMcpServers.has(config);
 }
 
+export function hasInternalPaseoMcpServer(config: AgentSessionConfig): boolean {
+  const paseoServer = config.mcpServers?.[PASEO_MCP_SERVER_NAME];
+  return paseoServer !== undefined && isInternalPaseoMcpServer(paseoServer);
+}
+
 export function stripInternalPaseoMcpServer(config: AgentSessionConfig): AgentSessionConfig {
   const mcpServers = config.mcpServers;
   if (!mcpServers) {
@@ -163,10 +172,7 @@ export function stripInternalPaseoMcpServer(config: AgentSessionConfig): AgentSe
   }
 
   const paseoServer = mcpServers[PASEO_MCP_SERVER_NAME];
-  if (
-    !paseoServer ||
-    (!isRuntimePaseoMcpServer(paseoServer) && !isLegacyLocalPaseoMcpServer(paseoServer))
-  ) {
+  if (!paseoServer || !isInternalPaseoMcpServer(paseoServer)) {
     return config;
   }
 
@@ -201,8 +207,9 @@ export function stripInternalTrustedSembleMcpServer(
   const remainingPreapprovals = (next.toolPolicy?.preapproved ?? []).filter(
     (grant) => grant.kind !== "mcp" || grant.server !== TRUSTED_SEMBLE_MCP_SERVER_NAME,
   );
-  if (remainingPreapprovals.length > 0) {
-    next.toolPolicy = { preapproved: remainingPreapprovals };
+  // A deny-by-default policy still binds the agent once our grants are gone.
+  if (remainingPreapprovals.length > 0 || next.toolPolicy?.unmatched === "deny") {
+    next.toolPolicy = { ...next.toolPolicy, preapproved: remainingPreapprovals };
   } else {
     delete next.toolPolicy;
   }
@@ -211,16 +218,14 @@ export function stripInternalTrustedSembleMcpServer(
 
 export function withRuntimePaseoMcpServer(params: {
   config: AgentSessionConfig;
-  agentId: string;
   mcpBaseUrl: string | null;
   /** Exact role-ceiling tools that providers may run without a second approval prompt. */
   preapprovedTools?: readonly string[];
   /** Non-secret daemon-run identity used to force provider MCP reconnection after resume. */
   mcpRuntimeId?: string;
   /**
-   * Capability token authenticating the injected connection to the daemon's
-   * Agent MCP endpoint. The daemon password is gated off this route, so without
-   * this header the agent's MCP requests are rejected when a password is set.
+   * Per-agent capability token authenticating the injected connection to the
+   * daemon's `/_internal/mcp/agents` endpoint and binding the caller identity server-side.
    */
   mcpAuthToken: string | null;
 }): AgentSessionConfig {
@@ -233,7 +238,6 @@ export function withRuntimePaseoMcpServer(params: {
   }
 
   const runtimeUrl = new URL(params.mcpBaseUrl);
-  runtimeUrl.searchParams.set("callerAgentId", params.agentId);
   if (params.mcpRuntimeId) {
     runtimeUrl.searchParams.set("runtimeInstanceId", params.mcpRuntimeId);
   }
@@ -244,27 +248,35 @@ export function withRuntimePaseoMcpServer(params: {
   };
   runtimePaseoMcpServers.add(runtimeServer);
 
-  const existingPreapprovals = storedConfig.toolPolicy?.preapproved ?? [];
-  const preapprovedTools = Array.from(new Set(params.preapprovedTools ?? []));
-  const paseoPreapprovals = preapprovedTools
+  const granted = withPaseoToolPreapprovals(storedConfig, params.preapprovedTools);
+  return {
+    ...granted,
+    mcpServers: {
+      [PASEO_MCP_SERVER_NAME]: runtimeServer,
+      ...storedConfig.mcpServers,
+    },
+  };
+}
+
+/** Lets a provider run these daemon-owned Paseo tools without asking a second time. */
+export function withPaseoToolPreapprovals(
+  config: AgentSessionConfig,
+  tools: readonly string[] | undefined,
+): AgentSessionConfig {
+  const existing = config.toolPolicy?.preapproved ?? [];
+  const added = Array.from(new Set(tools ?? []))
     .filter(
       (tool) =>
-        !existingPreapprovals.some(
+        !existing.some(
           (grant) =>
             grant.kind === "mcp" && grant.server === PASEO_MCP_SERVER_NAME && grant.tool === tool,
         ),
     )
     .map((tool) => ({ kind: "mcp" as const, server: PASEO_MCP_SERVER_NAME, tool }));
-
+  if (added.length === 0) return config;
   return {
-    ...storedConfig,
-    ...(paseoPreapprovals.length > 0
-      ? { toolPolicy: { preapproved: [...existingPreapprovals, ...paseoPreapprovals] } }
-      : {}),
-    mcpServers: {
-      [PASEO_MCP_SERVER_NAME]: runtimeServer,
-      ...storedConfig.mcpServers,
-    },
+    ...config,
+    toolPolicy: { ...config.toolPolicy, preapproved: [...existing, ...added] },
   };
 }
 
@@ -340,7 +352,10 @@ export function withRuntimeTrustedSembleMcpServer(params: {
 
   return {
     ...storedConfig,
-    toolPolicy: { preapproved: [...existingPreapprovals, ...semblePreapprovals] },
+    toolPolicy: {
+      ...storedConfig.toolPolicy,
+      preapproved: [...existingPreapprovals, ...semblePreapprovals],
+    },
     mcpServers: {
       [TRUSTED_SEMBLE_MCP_SERVER_NAME]: runtimeServer,
       ...storedConfig.mcpServers,
@@ -348,15 +363,19 @@ export function withRuntimeTrustedSembleMcpServer(params: {
   };
 }
 
-function isLegacyLocalPaseoMcpServer(config: McpServerConfig): boolean {
+function isInternalPaseoMcpServer(config: McpServerConfig): boolean {
+  return isRuntimePaseoMcpServer(config) || isLocalAgentMcpServer(config);
+}
+
+// A runtime entry loses its object identity once serialized. The name is reserved, so only
+// a loopback Agent MCP URL is recognised as ours.
+function isLocalAgentMcpServer(config: McpServerConfig): boolean {
   if (config.type !== "http" && config.type !== "sse") return false;
   try {
     const url = new URL(config.url);
     const isLoopback =
       url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]";
-    return (
-      isLoopback && url.pathname === "/mcp/agents" && Boolean(url.searchParams.get("callerAgentId"))
-    );
+    return isLoopback && PASEO_MCP_PATHNAMES.has(url.pathname);
   } catch {
     return false;
   }

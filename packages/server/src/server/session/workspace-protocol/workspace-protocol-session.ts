@@ -17,7 +17,7 @@ export class WorkspaceProtocolSession {
     private readonly options: {
       host: WorkspaceProtocolSessionHost;
       projectRegistry: Pick<ProjectRegistry, "list">;
-      workspaceRegistry: Pick<WorkspaceRegistry, "list">;
+      workspaceRegistry: Pick<WorkspaceRegistry, "listAll">;
       logger: pino.Logger;
     },
   ) {}
@@ -82,7 +82,7 @@ export class WorkspaceProtocolSession {
     const requestedRoot = canonicalizeRoot(repoRoot);
     const [projects, workspaces] = await Promise.all([
       this.options.projectRegistry.list(),
-      this.options.workspaceRegistry.list(),
+      this.options.workspaceRegistry.listAll(),
     ]);
     for (const project of projects) {
       if (project.archivedAt !== null) continue;

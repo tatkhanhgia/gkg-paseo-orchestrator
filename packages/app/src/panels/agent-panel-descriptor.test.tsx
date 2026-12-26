@@ -57,12 +57,12 @@ describe("buildDraftPanelDescriptor", () => {
     });
 
     expect(idleDescriptor).toMatchObject({
-      label: "新建 Agent",
-      subtitle: "新建 Agent",
+      label: "新建智能体",
+      subtitle: "新建智能体",
     });
     expect(creatingDescriptor).toMatchObject({
-      label: "新建 Agent",
-      subtitle: "正在创建 Agent",
+      label: "新建智能体",
+      subtitle: "正在创建智能体",
     });
     await i18n.changeLanguage("en");
   });
@@ -103,6 +103,50 @@ describe("shared agent descriptor", () => {
 
   it("shows an active turn as running before the lifecycle update arrives", () => {
     expect(describeAgent({ isTurnActive: true }).statusBucket).toBe("running");
+  });
+
+  // waitingOn counts the agent's running background work plus the agents it awaits, so what is
+  // left after the background work is agents.
+  it("says it waits on agents when no background work of its own is running", () => {
+    expect(describeAgent({ waitingOn: 2 })).toMatchObject({
+      statusBucket: "waiting",
+      subtitle: "Waiting on agents",
+    });
+    expect(
+      describeAgent({ waitingOn: 2, backgroundWork: { count: 1, runningCount: 0 } }),
+    ).toMatchObject({
+      statusBucket: "waiting",
+      subtitle: "Waiting on agents",
+    });
+    expect(describeAgent({ waitingOn: 3, backgroundWork: { count: 1 } }).subtitle).toBe(
+      "Background work running",
+    );
+  });
+
+  it("shows background work as waiting without making the turn active", () => {
+    expect(describeAgent({ backgroundWork: { count: 1 } })).toMatchObject({
+      statusBucket: "waiting",
+      subtitle: "Background work running",
+    });
+    expect(
+      describeAgent({
+        backgroundWork: { count: 1 },
+        attentionReason: "error",
+        requiresAttention: true,
+      }).statusBucket,
+    ).toBe("failed");
+    expect(describeAgent({ backgroundWork: { count: 1 }, status: "error" }).statusBucket).toBe(
+      "waiting",
+    );
+    expect(describeAgent({ backgroundWork: { count: 1 }, isTurnActive: true }).statusBucket).toBe(
+      "running",
+    );
+  });
+
+  it("localizes the background work detail", async () => {
+    await i18n.changeLanguage("zh-CN");
+    expect(describeAgent({ backgroundWork: { count: 1 } }).subtitle).toBe("后台任务运行中");
+    await i18n.changeLanguage("en");
   });
 
   it("surfaces pending permissions even while the turn is running", () => {

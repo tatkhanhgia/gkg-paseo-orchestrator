@@ -24,6 +24,7 @@ import type {
 import { AgentManager } from "./agent-manager.js";
 import { AgentStorage } from "./agent-storage.js";
 import { sendPromptToAgent } from "./agent-prompt.js";
+import { createTestAgentMessages } from "../test-utils/agent-messages.js";
 import { createProjectHarnessBindingService } from "../project/harness-binding-service.js";
 
 function testHarnessResolver(projectRoot: string) {
@@ -226,15 +227,19 @@ test("revalidates assignment expiry after resume and mode preparation before pro
     await manager.closeAgent(agent.id);
 
     const dispatch = sendPromptToAgent({
+      agentMessages: createTestAgentMessages({
+        agentManager: manager,
+        agentStorage: storage,
+        logger,
+      }),
       agentManager: manager,
       agentStorage: storage,
       agentId: agent.id,
       prompt: "This must not reach the provider.",
       sessionMode: "read-only",
       replaceRunning: false,
-      waitForRunStart: true,
       logger,
-    });
+    }).then((result) => (result.disposition === "turn_started" ? result.started : undefined));
 
     await client.resumeEntered.promise;
     vi.setSystemTime(new Date(originalNow.getTime() + 1_001));

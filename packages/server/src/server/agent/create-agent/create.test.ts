@@ -10,14 +10,20 @@ import { AgentManager } from "../agent-manager.js";
 import { AgentStorage } from "../agent-storage.js";
 import type { CreatePaseoWorktreeWorkflowResult } from "../../worktree-session.js";
 import { createAgentCommand } from "./create.js";
+import type { AgentSubscriptions } from "../agent-subscriptions/index.js";
+import { createRestartRecovery } from "../restart-recovery/index.js";
+import { ForegroundPromptStart } from "../agent-run-state.js";
 import type { ManagedAgent } from "../agent-manager.js";
 import type { AssignmentEnvelope } from "@getpaseo/protocol/assignment-contract";
 
 const logger = createTestLogger();
 
-function createRealAgentManager(storage: AgentStorage): AgentManager {
+function createRealAgentManager(
+  storage: AgentStorage,
+  clientOptions?: Parameters<typeof createTestAgentClients>[0],
+): AgentManager {
   return new AgentManager({
-    clients: createTestAgentClients(),
+    clients: createTestAgentClients(clientOptions),
     registry: storage,
     logger,
   });
@@ -114,8 +120,8 @@ test("role preflight fails before MCP worktree or workspace creation", async () 
       roleId: "lead",
       title: "Preflight failure",
       labels: {},
-      background: true,
-      notifyOnFinish: false,
+      runInBackground: true,
+      subscribe: false,
       worktree: { worktreeName: "should-not-exist", baseBranch: "main" },
     }),
   ).rejects.toThrow("bundled_policy_pack_missing");
@@ -150,8 +156,8 @@ test("MCP create adopts and rolls back a workspace provisioned by its tool wrapp
       workspaceId: "workspace-precreated",
       createdDirectoryWorkspaceId: "workspace-precreated",
       labels: {},
-      background: true,
-      notifyOnFinish: false,
+      runInBackground: true,
+      subscribe: false,
     }),
   ).rejects.toThrow("workspace_protocol_admission_required: invalid");
 
@@ -183,8 +189,8 @@ test("MCP create rolls back a freshly minted directory workspace when later admi
       title: "Rollback failed create",
       cwd: "/tmp/paseo-rollback",
       labels: {},
-      background: true,
-      notifyOnFinish: false,
+      runInBackground: true,
+      subscribe: false,
     }),
   ).rejects.toThrow("provider admission failed");
 
@@ -223,8 +229,8 @@ test("MCP create rolls back a fresh worktree when target protocol admission fail
         title: "Rollback invalid target",
         cwd: repoRoot,
         labels: {},
-        background: true,
-        notifyOnFinish: false,
+        runInBackground: true,
+        subscribe: false,
         worktree: { worktreeName: "rollback-target", baseBranch: "main" },
       }),
     ).rejects.toThrow("workspace_protocol_admission_required: invalid");
@@ -258,6 +264,7 @@ test("session create forwards clientMessageId to the initial prompt run options"
       startAuthorizedAgentStream: vi.fn(async (...args: Parameters<typeof streamAgent>) =>
         streamAgent(...args),
       ),
+      reloadStalePluginSession: async () => {},
       waitForAgentRunStart: vi.fn(async () => undefined),
     } as unknown as Parameters<typeof createAgentCommand>[0]["agentManager"],
     agentStorage: {} as Parameters<typeof createAgentCommand>[0]["agentStorage"],
@@ -276,9 +283,63 @@ test("session create forwards clientMessageId to the initial prompt run options"
     firstAgentContext: { attachments: [] },
   });
 
-  expect(streamAgent).toHaveBeenCalledWith("agent-1", "hello from create", {
-    clientMessageId: "msg-create-1",
+  expect(streamAgent).toHaveBeenCalledWith(
+    "agent-1",
+    "hello from create",
+    { clientMessageId: "msg-create-1" },
+    expect.any(ForegroundPromptStart),
+  );
+});
+
+test("session create logs the first prompt under the id it records when the client sent none", async () => {
+  const snapshot = {
+    id: "agent-1",
+    provider: "codex",
+    cwd: "/tmp/paseo-create-test",
+    runtimeInfo: null,
+  } as ManagedAgent;
+  const streamAgent = vi.fn(() => (async function* noop() {})());
+  const baseLogger = createTestLogger();
+  const childBindings: Array<Record<string, unknown>> = [];
+  const spyLogger = {
+    ...baseLogger,
+    child: (bindings: Record<string, unknown>) => {
+      childBindings.push(bindings);
+      return baseLogger.child(bindings);
+    },
+  } as typeof baseLogger;
+  const dependencies: Parameters<typeof createAgentCommand>[0] = {
+    agentManager: {
+      createAgent: vi.fn(async () => snapshot),
+      getAgent: vi.fn(() => snapshot),
+      tryRunOutOfBandAuthorized: vi.fn(async () => false),
+      hasInFlightRun: vi.fn(() => false),
+      startAuthorizedAgentStream: vi.fn(async (...args: Parameters<typeof streamAgent>) =>
+        streamAgent(...args),
+      ),
+      reloadStalePluginSession: async () => {},
+      waitForAgentRunStart: vi.fn(async () => undefined),
+    } as unknown as Parameters<typeof createAgentCommand>[0]["agentManager"],
+    agentStorage: {} as Parameters<typeof createAgentCommand>[0]["agentStorage"],
+    logger: spyLogger,
+    providerSnapshotManager: createProviderSnapshotManagerStub().manager,
+  };
+
+  await createAgentCommand(dependencies, {
+    kind: "session",
+    config: { provider: "codex", cwd: "/tmp/paseo-create-test" },
+    workspaceId: "ws-create-test",
+    initialPrompt: "hello from create",
+    labels: {},
+    provisionalTitle: null,
+    firstAgentContext: { attachments: [] },
   });
+
+  const recordedId = (
+    streamAgent.mock.calls[0] as unknown as [string, unknown, { clientMessageId: string }]
+  )[2].clientMessageId;
+  expect(recordedId).toEqual(expect.any(String));
+  expect(childBindings).toContainEqual({ clientMessageId: recordedId });
 });
 
 test("session create validates the requested mode against the provider's modes", async () => {
@@ -366,7 +427,7 @@ test("session create applies the resolved mode from the provider create config",
   const stub = createProviderSnapshotManagerStub();
   stub.resolveCreateConfig.mockResolvedValue({
     modeId: "build",
-    featureValues: { auto_accept: true },
+    providerOptions: { auto_accept: true },
   });
   const dependencies: Parameters<typeof createAgentCommand>[0] = {
     agentManager: {
@@ -391,7 +452,7 @@ test("session create applies the resolved mode from the provider create config",
   expect(createAgent).toHaveBeenCalledWith(
     expect.objectContaining({
       modeId: "build",
-      featureValues: { auto_accept: true },
+      providerOptions: { auto_accept: true },
     }),
     undefined,
     expect.anything(),
@@ -520,7 +581,7 @@ test("mcp create accepts provider-only internal input and leaves model undefined
     workspaceId: "ws-create-test",
     title: "provider default",
     initialPrompt: "hello",
-    notifyOnFinish: false,
+    subscribe: false,
   });
 
   expect(createAgent).toHaveBeenCalledWith(
@@ -603,7 +664,7 @@ test("mcp create stamps the new worktree's workspaceId, not the parent's", async
         provider: "codex/gpt-5.4",
         title: "child",
         initialPrompt: "do the thing",
-        notifyOnFinish: false,
+        subscribe: false,
         callerAgentId: parent.id,
         worktree: { worktreeName: "feature", baseBranch: "main" },
       },
@@ -645,8 +706,8 @@ test("mcp child creation keeps the parent workspace while pinning the requested 
         kind: "mcp",
         provider: "codex/gpt-5.4",
         title: "child cwd",
-        background: true,
-        notifyOnFinish: false,
+        runInBackground: true,
+        subscribe: false,
         callerAgentId: parent.id,
         cwd: "child",
       },
@@ -701,7 +762,7 @@ test("mcp create exposes the created worktree before dispatching the initial pro
         cwd: workdir,
         title: "worktree callback",
         initialPrompt: "Say done.",
-        notifyOnFinish: false,
+        subscribe: false,
         worktree: { worktreeName: "feature", baseBranch: "main" },
         onCreated: async ({ agentId, createdWorktree: callbackWorktree }) => {
           observed = {
@@ -797,90 +858,112 @@ test("session create keeps an explicit title after the initial prompt settles", 
   }
 });
 
-test("mcp create registers a durable finish-notification watch before the initial prompt dispatches", async () => {
-  const workdir = mkdtempSync(join(tmpdir(), "create-agent-finish-watch-test-"));
+test.each([
+  { promptStarts: true, expected: ["subscribe", "prompt"] },
+  // Nothing will ever settle a watch on a run that never started, so it is withdrawn.
+  { promptStarts: false, expected: ["subscribe", "prompt", "unsubscribe"] },
+])(
+  "mcp create stores the caller's watch before the initial prompt (prompt starts: $promptStarts)",
+  async ({ promptStarts, expected }) => {
+    const workdir = mkdtempSync(join(tmpdir(), "create-agent-subscribe-test-"));
+    const storage = new AgentStorage(join(workdir, "agents"), logger);
+    const events: string[] = [];
+    const agentManager = createRealAgentManager(storage, {
+      onStartTurn: () => {
+        events.push("prompt");
+        if (!promptStarts) throw new Error("provider refused the prompt");
+      },
+    });
+    const providerSnapshotManager = createProviderSnapshotManagerStub().manager;
+    const agentSubscriptions = {
+      subscribe: async () => void events.push("subscribe"),
+      unsubscribe: async () => void events.push("unsubscribe"),
+    } as unknown as AgentSubscriptions;
+
+    try {
+      const caller = await agentManager.createAgent(
+        { provider: "codex", cwd: workdir },
+        undefined,
+        { workspaceId: "ws-caller" },
+      );
+      await createAgentCommand(
+        {
+          agentManager,
+          agentStorage: storage,
+          logger,
+          providerSnapshotManager,
+          agentSubscriptions,
+        },
+        {
+          kind: "mcp",
+          provider: "codex/gpt-5.4",
+          title: "watched child",
+          cwd: workdir,
+          initialPrompt: "do the thing",
+          runInBackground: true,
+          subscribe: true,
+          callerAgentId: caller.id,
+        },
+      );
+
+      expect(events).toEqual(expected);
+    } finally {
+      await removeRealAgentManagerWorkdir({ agentManager, storage, workdir });
+    }
+  },
+);
+
+test("a daemon that dies before a watched child's first prompt tells the watcher after restart", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "create-agent-subscribe-crash-test-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
   const agentManager = createRealAgentManager(storage);
-  const providerSnapshotManager = createProviderSnapshotManagerStub().manager;
-
   try {
-    const { snapshot: parent } = await createAgentCommand(
-      { agentManager, agentStorage: storage, logger, providerSnapshotManager },
-      {
-        kind: "session",
-        config: { provider: "codex", cwd: workdir },
-        workspaceId: "ws-parent",
-        labels: {},
-        provisionalTitle: null,
-        firstAgentContext: { attachments: [] },
-        buildSessionConfig: async (config) => ({ sessionConfig: config }),
-      },
-    );
+    const caller = await agentManager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: "ws-caller",
+    });
+    // The create never gets past this point, as if the daemon died here.
+    const childId = await new Promise<string>((reached) => {
+      void createAgentCommand(
+        {
+          agentManager,
+          agentStorage: storage,
+          logger,
+          providerSnapshotManager: createProviderSnapshotManagerStub().manager,
+          agentSubscriptions: {
+            subscribe: async () => {},
+          } as unknown as AgentSubscriptions,
+        },
+        {
+          kind: "mcp",
+          provider: "codex/gpt-5.4",
+          title: "watched child",
+          cwd: workdir,
+          initialPrompt: "do the thing",
+          runInBackground: true,
+          subscribe: true,
+          callerAgentId: caller.id,
+          onCreated: ({ agentId }) => {
+            reached(agentId);
+            return new Promise<void>(() => {});
+          },
+        },
+      );
+    });
+    await storage.flush();
 
-    const { snapshot: child } = await createAgentCommand(
-      { agentManager, agentStorage: storage, logger, providerSnapshotManager },
-      {
-        kind: "mcp",
-        provider: "codex/gpt-5.4",
-        title: "watched child",
-        cwd: workdir,
-        initialPrompt: "do the thing",
-        background: true,
-        notifyOnFinish: true,
-        callerAgentId: parent.id,
-      },
-    );
+    const told: string[] = [];
+    const recovery = createRestartRecovery({
+      storage: new AgentStorage(join(workdir, "agents"), logger),
+      settings: () => ({ enabled: false, prompt: "" }),
+      eligible: async () => true,
+      dispatch: async () => {},
+      interrupted: async (agentId) => void told.push(agentId),
+      report: () => {},
+    });
+    await recovery.prepareStartup();
+    await recovery.reportInterrupted();
 
-    // Registered before the prompt was even sent — this is the durable evidence
-    // a daemon restart between dispatch and attach would recover against.
-    const storedChild = await storage.get(child.id);
-    expect(storedChild?.finishNotificationWatches).toEqual([
-      expect.objectContaining({ callerAgentId: parent.id, requireParentOwnership: true }),
-    ]);
-  } finally {
-    await removeRealAgentManagerWorkdir({ agentManager, storage, workdir });
-  }
-});
-
-test("mcp create cancels the finish-notification watch when the initial prompt never starts", async () => {
-  const workdir = mkdtempSync(join(tmpdir(), "create-agent-finish-watch-cancel-test-"));
-  const storage = new AgentStorage(join(workdir, "agents"), logger);
-  const agentManager = createRealAgentManager(storage);
-  const providerSnapshotManager = createProviderSnapshotManagerStub().manager;
-
-  try {
-    const { snapshot: parent } = await createAgentCommand(
-      { agentManager, agentStorage: storage, logger, providerSnapshotManager },
-      {
-        kind: "session",
-        config: { provider: "codex", cwd: workdir },
-        workspaceId: "ws-parent",
-        labels: {},
-        provisionalTitle: null,
-        firstAgentContext: { attachments: [] },
-        buildSessionConfig: async (config) => ({ sessionConfig: config }),
-      },
-    );
-
-    // No initialPrompt: sendInitialPrompt never runs, so the watch this create
-    // registered must not linger "active" forever for restart resume to find.
-    const { snapshot: child } = await createAgentCommand(
-      { agentManager, agentStorage: storage, logger, providerSnapshotManager },
-      {
-        kind: "mcp",
-        provider: "codex/gpt-5.4",
-        title: "unwatched child",
-        cwd: workdir,
-        background: true,
-        notifyOnFinish: true,
-        callerAgentId: parent.id,
-      },
-    );
-
-    const storedChild = await storage.get(child.id);
-    expect(storedChild?.finishNotificationWatches).toEqual([
-      expect.objectContaining({ callerAgentId: parent.id, status: "stopped" }),
-    ]);
+    await expect.poll(() => told, { timeout: 10_000 }).toEqual([childId]);
   } finally {
     await removeRealAgentManagerWorkdir({ agentManager, storage, workdir });
   }
@@ -927,4 +1010,44 @@ test("session create with an internal config skips provider session persistence"
   );
   expect(createAgent.mock.calls[1]?.[0]).not.toHaveProperty("internal");
   expect(createAgent.mock.calls[1]?.[2]).not.toHaveProperty("persistSession");
+});
+
+test("session create records inline images on the first user message", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "create-agent-inline-image-test-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const agentManager = createRealAgentManager(storage);
+  const imageBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  try {
+    const { snapshot } = await createAgentCommand(
+      {
+        agentManager,
+        agentStorage: storage,
+        logger,
+        paseoHome: workdir,
+        providerSnapshotManager: createProviderSnapshotManagerStub().manager,
+      },
+      {
+        kind: "session",
+        config: { provider: "codex", cwd: workdir },
+        workspaceId: "ws-inline-image",
+        initialPrompt: "What is in this image?",
+        images: [{ data: imageBytes.toString("base64"), mimeType: "image/png" }],
+        labels: {},
+        provisionalTitle: null,
+        firstAgentContext: { attachments: [] },
+      },
+    );
+
+    await vi.waitFor(async () => {
+      const firstMessage = (await agentManager.getTimeline(snapshot.id)).find(
+        (item) => item.type === "user_message",
+      );
+      expect(firstMessage?.images).toMatchObject([
+        { fileName: "image.png", mimeType: "image/png" },
+      ]);
+    });
+  } finally {
+    await removeRealAgentManagerWorkdir({ agentManager, storage, workdir });
+  }
 });

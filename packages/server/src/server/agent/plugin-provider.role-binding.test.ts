@@ -14,6 +14,7 @@ import { buildWorkspaceProtocolTemplate } from "../../utils/workspace-protocol-f
 import { createProjectHarnessBindingService } from "../project/harness-binding-service.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentStorage } from "./agent-storage.js";
+import { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
 import { PluginAgentClientRegistry } from "./plugin-provider.js";
 import { ProviderSnapshotManager } from "./provider-snapshot-manager.js";
 
@@ -108,7 +109,9 @@ test("a Peer opens on a plugin provider without negotiating permission.tool_poli
   const pluginState = new ProviderSnapshotManager({
     logger: createTestLogger(),
   }).replacePluginProviders([registration]);
+  const mcpTokenRegistry = new AgentMcpTokenRegistry();
   const manager = new AgentManager({
+    mcpTokenRegistry,
     clients: pluginState.clients,
     providerDefinitions: pluginState.providerDefinitions,
     registry: new AgentStorage(join(workdir, "agents"), createTestLogger()),
@@ -160,10 +163,11 @@ test("a Peer opens on a plugin provider without negotiating permission.tool_poli
     );
 
     expect(opens).toHaveLength(1);
-    expect(opens[0]?.config.mcpServers.paseo).toMatchObject({
-      type: "http",
-      url: expect.stringContaining(`callerAgentId=${agent.id}`),
-    });
+    // The daemon takes the caller's identity from the bearer token, so it must name this agent.
+    const paseo = opens[0]?.config.mcpServers.paseo as { headers?: { Authorization?: string } };
+    expect(paseo).toMatchObject({ type: "http" });
+    const token = paseo.headers?.Authorization?.replace(/^Bearer /, "") ?? "";
+    expect(mcpTokenRegistry.resolve(token)).toBe(agent.id);
     expect(opens[0]?.config.toolPolicy).toBeUndefined();
     expect(opens[0]?.config.roleBinding?.instructions).toBe(agent.roleBinding?.instructions);
     expect(opens[0]?.config.roleBinding?.noWrite).toBe(false);

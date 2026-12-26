@@ -2,10 +2,6 @@ import { Asset } from "expo-asset";
 import { getDesktopHost } from "@/desktop/host";
 import { parseNotificationOpenTarget, WEB_NOTIFICATION_CLICK_EVENT } from "@/notification-open";
 import { isNative } from "@/constants/platform";
-import type {
-  AgentAttentionNotificationCategory,
-  AgentAttentionReason,
-} from "@getpaseo/protocol/agent-attention-notification";
 
 interface OsNotificationPayload {
   title: string;
@@ -21,12 +17,6 @@ interface WebNotificationInstance {
   addEventListener: (type: "click", listener: (event: Event) => void) => void;
 }
 
-export function isAgentAttentionNotificationEligible(
-  reason: AgentAttentionReason,
-  category?: AgentAttentionNotificationCategory,
-): boolean {
-  return reason !== "error" || category === "coordination";
-}
 let permissionRequest: Promise<boolean> | null = null;
 let notificationIconUrl: string | null | undefined;
 
@@ -139,7 +129,7 @@ function dispatchWebNotificationClick(detail: WebNotificationClickDetail): boole
       cancelable: true,
     },
   );
-  return !dispatch(event);
+  return !dispatch.call(globalThis, event);
 }
 
 function attachWebClickHandler(
@@ -147,7 +137,10 @@ function attachWebClickHandler(
   data: Record<string, unknown> | undefined,
 ): void {
   notification.addEventListener("click", () => {
-    dispatchWebNotificationClick({ data });
+    globalThis.focus?.();
+    if (hasNotificationClickTarget(data)) {
+      dispatchWebNotificationClick({ data });
+    }
   });
 }
 
@@ -171,9 +164,7 @@ export async function sendOsNotification(payload: OsNotificationPayload): Promis
         data: payload.data,
         icon: getWebNotificationIconUrl(),
       }) as WebNotificationInstance;
-      if (hasNotificationClickTarget(payload.data)) {
-        attachWebClickHandler(notification, payload.data);
-      }
+      attachWebClickHandler(notification, payload.data);
       return true;
     }
   }

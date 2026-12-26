@@ -2,7 +2,7 @@ import { expect, test } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { getServerId } from "../support/helpers/server-id";
 import {
-  openAddProviderArea,
+  openAddProvider,
   openSettingsHost,
   openSettingsHostSection,
 } from "../support/helpers/settings";
@@ -19,7 +19,7 @@ test.describe("ACP provider catalog", () => {
     await openSettings(page);
     await openSettingsHost(page, getServerId());
     await openSettingsHostSection(page, getServerId(), "providers");
-    await openAddProviderArea(page);
+    await openAddProvider(page);
 
     const search = page.getByRole("textbox", { name: "Search providers" });
     for (const provider of UNQUALIFIED_ACP_PROVIDERS) {

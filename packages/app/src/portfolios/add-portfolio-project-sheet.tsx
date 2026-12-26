@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { FolderKanban } from "lucide-react-native";
+import FolderKanban from "lucide-react-native/icons/folder-kanban";
 import { Pressable, ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";

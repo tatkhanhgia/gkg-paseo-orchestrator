@@ -1,15 +1,13 @@
 import { useCallback, useMemo, type ReactNode } from "react";
 import { router } from "expo-router";
-import {
-  Check,
-  ChevronRight,
-  CircleAlert,
-  Clock3,
-  Gavel,
-  Scale,
-  ShieldAlert,
-  UsersRound,
-} from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import CircleAlert from "lucide-react-native/icons/circle-alert";
+import Clock3 from "lucide-react-native/icons/clock-3";
+import Gavel from "lucide-react-native/icons/gavel";
+import Scale from "lucide-react-native/icons/scale";
+import ShieldAlert from "lucide-react-native/icons/shield-alert";
+import UsersRound from "lucide-react-native/icons/users-round";
 import { Pressable, ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { BackHeader } from "@/components/headers/back-header";

@@ -108,4 +108,4 @@ More testing guidance as features are implemented.
 
 ## License
 
-MIT
+AGPL-3.0-or-later. See [LICENSE](LICENSE).

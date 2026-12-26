@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { PaseoRoleId } from "@getpaseo/protocol/role-binding";
 
 import type { AgentStorage } from "../agent/agent-storage.js";
+import type { BuiltInToolName } from "../agent/tools/tool-metadata.js";
 import type {
   PaseoToolConfig,
   PaseoToolExecutionContext,
@@ -52,7 +53,7 @@ interface BeadsCaller {
 
 export interface RegisterBeadsToolsOptions {
   registerTool: (
-    name: string,
+    name: BuiltInToolName,
     config: PaseoToolConfig,
     handler: (
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Inputs are parsed by the catalog schema boundary.
@@ -166,17 +167,19 @@ async function resolveCaller(
   if (!workspace || workspace.archivedAt) {
     throw new Error(`Workspace ${agent.workspaceId} is unavailable or archived`);
   }
+  const { projectId } = workspace;
+  if (!projectId) throw new Error(`Workspace ${agent.workspaceId} has no project`);
   if (options.projectRegistry) {
-    const project = await options.projectRegistry.get(workspace.projectId);
+    const project = await options.projectRegistry.get(projectId);
     if (!project || project.archivedAt) {
-      throw new Error(`Project ${workspace.projectId} is unavailable or archived`);
+      throw new Error(`Project ${projectId} is unavailable or archived`);
     }
   }
   return {
     roleId: binding.roleId,
     assignment,
     project: {
-      projectId: workspace.projectId,
+      projectId,
       actor: beadsActorForAgent(agent.id),
     },
   };

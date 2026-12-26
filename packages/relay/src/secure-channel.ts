@@ -38,6 +38,7 @@ import {
   type KeyPair,
 } from "./crypto.js";
 import { arrayBufferToBase64, base64ToArrayBuffer } from "./base64.js";
+import { enqueuePendingSend } from "./pending-sends.js";
 import {
   createNoiseInitiator,
   createNoiseResponder,
@@ -117,7 +118,6 @@ const PARAMS_VERSION = 0x01;
 const PARAM_FLAG_BINARY_CIPHERTEXT = 0x01;
 const PARAM_FLAGS_KNOWN = PARAM_FLAG_BINARY_CIPHERTEXT;
 const HANDSHAKE_RETRY_MS = 1000;
-const MAX_PENDING_SENDS = 200;
 
 interface ProtectedEnvelope {
   v: number;
@@ -148,7 +148,8 @@ interface NegotiatedParams {
 /**
  * Secures a transport as the initiator. Resolves once the hello has been sent;
  * `events.onopen` fires when the channel is usable. Sends queued before open
- * are flushed in order after the handshake, capped at {@link MAX_PENDING_SENDS}.
+ * are flushed in order after the handshake; a send beyond the pre-open cap
+ * rejects and is not queued (see pending-sends.ts).
  */
 export async function openClientSecureChannel(
   transport: Transport,
@@ -344,8 +345,7 @@ class ClientSecureChannel implements SecureChannel {
 
   private fail(code: number, reason: string): void {
     if (this.state === "closed") return;
-    this.state = "closed";
-    this.handshake = null;
+    this.notifyClosed();
     try {
       this.transport.close(code, reason);
     } catch {
@@ -355,8 +355,7 @@ class ClientSecureChannel implements SecureChannel {
 
   async send(data: string | ArrayBuffer): Promise<void> {
     if (this.state === "handshaking") {
-      if (this.pendingSends.length >= MAX_PENDING_SENDS) this.pendingSends.shift();
-      this.pendingSends.push(data);
+      enqueuePendingSend(this.pendingSends, data);
       return;
     }
     if (this.state !== "open" || !this.inner) throw new Error("Channel not open");
@@ -364,13 +363,12 @@ class ClientSecureChannel implements SecureChannel {
   }
 
   close(code = 1000, reason = "Normal closure"): void {
+    this.notifyClosed();
     if (this.inner) {
       this.inner.close(code, reason);
     } else {
       this.transport.close(code, reason);
     }
-    this.state = "closed";
-    this.handshake = null;
   }
 
   isOpen(): boolean {
@@ -655,7 +653,7 @@ class ProtectedChannel implements InnerChannel {
       this.fail(this.role.failureCloseCode, err.message);
       throw err;
     }
-    if (this.params.binaryCiphertext && kind === "binary") {
+    if (this.params.binaryCiphertext) {
       await this.transport.send(toArrayBuffer(wire));
       return;
     }
@@ -665,7 +663,7 @@ class ProtectedChannel implements InnerChannel {
   outboundWireByteLength(data: string | ArrayBuffer): number {
     const plaintextBytes = typeof data === "string" ? utf8ByteLength(data) : data.byteLength;
     const wireBytes = protectedRecordByteLength(plaintextBytes);
-    if (this.params.binaryCiphertext && typeof data !== "string") return wireBytes;
+    if (this.params.binaryCiphertext) return wireBytes;
     return 4 * Math.ceil(wireBytes / 3);
   }
 

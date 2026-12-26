@@ -89,7 +89,7 @@ export class ChatScheduleSession {
             `Workspace not found: ${workspaceId}`,
           );
         }
-        projectId = workspace.projectId;
+        projectId = workspace.projectId ?? undefined;
       }
       const room = await this.chatService.createRoom({
         name: request.name,

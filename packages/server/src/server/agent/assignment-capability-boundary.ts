@@ -25,7 +25,7 @@ export function noWriteModeForInjectionMethod(
   return noWriteModeForRoleBindingInjectionMethod(injectionMethod);
 }
 
-function requiresTechnicalNoWrite(roleBinding: PersistedRoleBinding | undefined): boolean {
+export function requiresTechnicalNoWrite(roleBinding: PersistedRoleBinding | undefined): boolean {
   return roleBinding?.assignment?.mutationBoundary.mode === "no-write";
 }
 
@@ -56,10 +56,13 @@ export function enforceRoleAssignmentCapability(
   return {
     ...config,
     modeId,
+    // A preapproval is an `allow` nobody checks: the manager answers with it and providers take it
+    // into their own allow list. The daemon adds the grants for its role tools after this.
+    ...(config.toolPolicy ? { toolPolicy: { ...config.toolPolicy, preapproved: [] } } : {}),
     ...(disablesAutoAccept
       ? {
-          featureValues: {
-            ...config.featureValues,
+          providerOptions: {
+            ...config.providerOptions,
             auto_accept: false,
           },
         }

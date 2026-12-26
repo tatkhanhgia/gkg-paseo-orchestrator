@@ -1,4 +1,4 @@
-import { Network } from "lucide-react-native";
+import Network from "lucide-react-native/icons/network";
 import { useCallback, useMemo, useState } from "react";
 import { useShallow } from "zustand/shallow";
 import type { BeadsIssue } from "@getpaseo/protocol/beads/rpc-schemas";
@@ -52,7 +52,8 @@ export function useTopologyPanelDescriptor(
 }
 
 export function useTopologyPanelState() {
-  const { serverId, workspaceId, openTab } = usePaneContext();
+  const { workspace: workspaceRef, openTab } = usePaneContext();
+  const { serverId, workspaceId } = workspaceRef;
   const workspace = useWorkspace(serverId, workspaceId);
   const supportsIssues = useHostFeature(serverId, "beadsIssues");
   const projectId = workspace?.projectId ?? "";

@@ -1,4 +1,4 @@
-import { Network } from "lucide-react-native";
+import Network from "lucide-react-native/icons/network";
 import { useCallback } from "react";
 import { Pressable, ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";

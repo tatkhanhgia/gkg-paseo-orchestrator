@@ -1,8 +1,9 @@
 {
   "name": "@getpaseo/foundation-cli",
-  "version": "0.13.2-paseo.2",
+  "version": "0.22.4-paseo.1",
   "private": true,
   "description": "Install and diagnose the Paseo Foundation distribution",
+  "license": "AGPL-3.0-or-later",
   "bin": {
     "paseo-foundation": "bin/paseo-foundation"
   },
@@ -24,13 +25,13 @@
     "test:package-lifecycle": "node scripts/package-lifecycle-smoke.mjs"
   },
   "dependencies": {
-    "commander": "^12.0.0",
-    "zod": "^4.4.3"
+    "commander": "12.1.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^20.9.0",
-    "typescript": "^5.2.2",
-    "vitest": "^4.1.6"
+    "@types/node": "20.19.37",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
   },
   "engines": {
     "node": ">=20.0.0",

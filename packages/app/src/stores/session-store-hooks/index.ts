@@ -4,35 +4,31 @@ import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import {
   composeWorkspaceStructure,
-  createWorkspaceStructureProjectsSelector,
+  createWorkspaceStructureSelector,
   selectHasHydratedWorkspaces,
   selectHydratedWorkspaceServerIds,
+  selectSettledCachedDirectoryServerIds,
   selectWorkspaceDirectoryServerIds,
   selectHasWorkspaces,
   selectProjectOrder,
   selectProjectWorkspaceIds,
+  selectProjectRootPaths,
   selectRecommendedProjectPaths,
   selectWorkspace,
   selectWorkspaceDirectory,
   selectWorkspaceExists,
   selectWorkspaceFields,
   selectWorkspaceKeys,
-  selectWorkspaceStatusesForBadges,
   workspaceEqualityFns,
   type WorkspaceStructure,
 } from "./selectors";
 import { useSessionStore, type WorkspaceDescriptor } from "../session-store";
-import type { DesktopBadgeWorkspaceStatus } from "@/utils/desktop-badge-state";
 
 // These are the ONLY supported ways to read workspaces from the session store.
 // Do not write raw `useSessionStore` selectors that return the workspaces Map, a session object,
 // or the sessions dict — it breaks re-render isolation.
 
-export type {
-  DesktopBadgeWorkspaceStatus,
-  WorkspaceStructure,
-  WorkspaceStructureProject,
-} from "./selectors";
+export type { WorkspaceStructure, WorkspaceStructureProject } from "./selectors";
 
 export function useWorkspace(
   serverId: string | null,
@@ -89,6 +85,14 @@ export function useWorkspaceDirectoryServerIds(serverIds: string[]): string[] {
   );
 }
 
+export function useSettledCachedDirectoryServerIds(serverIds: string[]): string[] {
+  return useStoreWithEqualityFn(
+    useSessionStore,
+    (state) => selectSettledCachedDirectoryServerIds(state, serverIds),
+    workspaceEqualityFns.deep,
+  );
+}
+
 export function useWorkspaceDirectory(
   serverId: string | null,
   workspaceId: string | null,
@@ -115,13 +119,13 @@ export function useWorkspaceStructure(
   serverIds: string[],
   workspaceSort?: WorkspaceSort,
 ): WorkspaceStructure {
-  const selectProjects = useMemo(
-    () => createWorkspaceStructureProjectsSelector(serverIds, workspaceSort),
+  const selectStructure = useMemo(
+    () => createWorkspaceStructureSelector(serverIds, workspaceSort),
     [serverIds, workspaceSort],
   );
-  const projects = useStoreWithEqualityFn(
+  const structure = useStoreWithEqualityFn(
     useSessionStore,
-    selectProjects,
+    selectStructure,
     workspaceEqualityFns.deep,
   );
   const projectOrder = useStoreWithEqualityFn(
@@ -135,11 +139,11 @@ export function useWorkspaceStructure(
   return useMemo(
     () =>
       composeWorkspaceStructure({
-        projects,
+        structure,
         projectOrder,
         workspaceOrderByProject,
       }),
-    [projectOrder, projects, workspaceOrderByProject],
+    [projectOrder, structure, workspaceOrderByProject],
   );
 }
 
@@ -159,18 +163,18 @@ export function useRecommendedProjectPaths(serverId: string | null): string[] {
   );
 }
 
+export function useProjectRootPaths(serverId: string | null): string[] {
+  return useStoreWithEqualityFn(
+    useSessionStore,
+    (state) => selectProjectRootPaths(state, serverId),
+    workspaceEqualityFns.deep,
+  );
+}
+
 export function useHasWorkspaces(serverId: string | null): boolean {
   return useStoreWithEqualityFn(
     useSessionStore,
     (state) => selectHasWorkspaces(state, serverId),
     workspaceEqualityFns.identity,
-  );
-}
-
-export function useWorkspaceStatusesForBadges(): DesktopBadgeWorkspaceStatus[] {
-  return useStoreWithEqualityFn(
-    useSessionStore,
-    (state) => selectWorkspaceStatusesForBadges(state),
-    workspaceEqualityFns.deep,
   );
 }

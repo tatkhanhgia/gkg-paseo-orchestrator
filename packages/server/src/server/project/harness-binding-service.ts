@@ -574,7 +574,7 @@ function prepareNotebookClaim(input: {
 
 function assertProjectIdentity(input: {
   binding: HarnessBindingReceipt;
-  workspace: { projectId: string; archivedAt: string | null };
+  workspace: { projectId: string | null; archivedAt: string | null };
   project: { projectId: string; rootPath: string; archivedAt: string | null };
 }): void {
   if (
@@ -629,6 +629,9 @@ export function createProjectHarnessBindingService(
     const workspace = await dependencies.workspaceRegistry.get(input.workspaceId);
     if (!workspace || workspace.archivedAt) {
       throw new Error(`harness_binding_workspace_unavailable: ${input.workspaceId}`);
+    }
+    if (!workspace.projectId) {
+      throw new Error(`harness_binding_project_unavailable: workspace has no project`);
     }
     const project = await dependencies.projectRegistry.get(workspace.projectId);
     if (!project || project.archivedAt) {
@@ -804,6 +807,7 @@ export function createProjectHarnessBindingService(
     const workspace = await dependencies.workspaceRegistry.get(input.workspaceId);
     if (!workspace || workspace.archivedAt)
       throw new Error("notebook_rebind_workspace_unavailable");
+    if (!workspace.projectId) throw new Error("notebook_rebind_project_unavailable");
     const project = await dependencies.projectRegistry.get(workspace.projectId);
     if (!project || project.archivedAt) throw new Error("notebook_rebind_project_unavailable");
     const metadata = inspectHarnessProjectMetadata(

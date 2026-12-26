@@ -37,7 +37,6 @@ function liveSnapshot(): ManagedAgent {
     timeline: [],
     runtimeInfo: null,
     persistence: null,
-    historyPrimed: true,
     lastUserMessageAt: now,
     lastUsage: {
       inputTokens: 80,

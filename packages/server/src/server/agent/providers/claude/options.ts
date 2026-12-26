@@ -45,6 +45,9 @@ const SandboxFilesystemSchema = z
 // Claude Agent SDK Options, maintained against @anthropic-ai/claude-agent-sdk 0.3.246.
 export const ClaudeProviderOptionsSchema = z
   .object({
+    /** Composer controls applied through Claude flag settings. */
+    fast_mode: z.boolean().optional(),
+    ultracode: z.boolean().optional(),
     allowedTools: z.array(z.string()).optional(),
     disallowedTools: z.array(z.string()).optional(),
     additionalDirectories: z.array(z.string()).optional(),
@@ -90,6 +93,19 @@ export const ClaudeProviderOptionsSchema = z
 
 export type ClaudeProviderOptions = z.infer<typeof ClaudeProviderOptionsSchema>;
 
+// What a no-write session may still take from providerOptions. Any other key can pre-approve a tool,
+// add CLI flags or replace settings, so a new SDK option stays out until it is reviewed here.
+// fast_mode and ultracode are composer controls, applied separately through flag settings.
+export function noWriteClaudeProviderOptions({
+  disallowedTools,
+  additionalDirectories,
+}: ClaudeProviderOptions): ClaudeProviderOptions {
+  return {
+    ...(disallowedTools ? { disallowedTools } : {}),
+    ...(additionalDirectories ? { additionalDirectories } : {}),
+  };
+}
+
 export function applyClaudeToolPolicy(
   options: ClaudeProviderOptions,
   toolPolicy: ToolPolicy | undefined,
@@ -98,6 +114,8 @@ export function applyClaudeToolPolicy(
   const allowedTools = Array.isArray(options.allowedTools)
     ? options.allowedTools.filter((tool): tool is string => typeof tool === "string")
     : [];
-  const grants = toolPolicy.preapproved.map((grant) => `mcp__${grant.server}__${grant.tool}`);
+  const grants = toolPolicy.preapproved.map((grant) =>
+    grant.kind === "mcp" ? `mcp__${grant.server}__${grant.tool}` : grant.name,
+  );
   return { ...options, allowedTools: [...new Set([...allowedTools, ...grants])] };
 }

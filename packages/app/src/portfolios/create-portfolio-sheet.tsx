@@ -3,7 +3,8 @@ import { useMutation } from "@tanstack/react-query";
 import type { PortfolioRecord } from "@getpaseo/protocol/portfolio/rpc-schemas";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { AdaptiveModalSheet, AdaptiveTextInput } from "@/components/adaptive-modal-sheet";
+import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
+import { FormTextInput } from "@/components/ui/form-field";
 import { Button } from "@/components/ui/button";
 import { toErrorMessage } from "@/utils/error-messages";
 
@@ -84,7 +85,7 @@ export function CreatePortfolioSheet({
     >
       <View style={styles.field}>
         <Text style={styles.label}>Name</Text>
-        <AdaptiveTextInput
+        <FormTextInput
           initialValue={name}
           resetKey={`portfolio-name-${inputRevision}`}
           onChangeText={setName}
@@ -93,7 +94,6 @@ export function CreatePortfolioSheet({
           autoCorrect={false}
           editable={!createMutation.isPending}
           testID="create-portfolio-name"
-          style={styles.input}
         />
         <Text style={styles.helper}>A portfolio groups Projects from this Host.</Text>
       </View>
@@ -114,16 +114,6 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.medium,
-  },
-  input: {
-    minHeight: 44,
-    color: theme.colors.foreground,
-    backgroundColor: theme.colors.surface2,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.lg,
-    paddingHorizontal: theme.spacing[4],
-    paddingVertical: theme.spacing[3],
   },
   helper: {
     color: theme.colors.foregroundMuted,

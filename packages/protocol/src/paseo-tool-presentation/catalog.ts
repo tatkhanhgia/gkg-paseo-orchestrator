@@ -19,6 +19,7 @@ export interface PaseoToolDetailSpec {
 
 export interface PaseoToolEntry {
   label: string;
+  completedLabel: string;
   context?: PaseoToolContext;
   detail?: PaseoToolDetailSpec;
 }
@@ -36,6 +37,7 @@ const WORKSPACE_FIELDS = [
   "branch",
   "prNumber",
   "forge",
+  "metadata",
 ] as const;
 const AGENT_FIELDS = [
   "title",
@@ -46,6 +48,8 @@ const AGENT_FIELDS = [
   "sessionMode",
   "modeId",
   "background",
+  "detached",
+  "subscribe",
   "notifyOnFinish",
   "internal",
   "settings",
@@ -59,6 +63,7 @@ const AUTOMATION_FIELDS = [
   "provider",
   "cwd",
   "isolation",
+  "archiveOnFinish",
   "maxRuns",
   "expiresIn",
   "clearExpires",
@@ -123,68 +128,121 @@ function baseName(value: unknown): string | undefined {
   return value.split(/[\\/]/).findLast((segment) => segment.length > 0);
 }
 
-function browser(label: string, context?: PaseoToolContext): PaseoToolEntry {
-  return { label, ...(context ? { context } : {}), detail: { inputOrder: BROWSER_FIELDS } };
+function browser(
+  label: string,
+  completedLabel: string,
+  context?: PaseoToolContext,
+): PaseoToolEntry {
+  return {
+    label,
+    completedLabel,
+    ...(context ? { context } : {}),
+    detail: { inputOrder: BROWSER_FIELDS },
+  };
 }
 
 export const PASEO_TOOL_CATALOG = {
   // Agents
   create_agent: {
     label: "Create agent",
+    completedLabel: "Created agent",
     context: field("title", "initialPrompt"),
     detail: {
       promptField: "initialPrompt",
       inputOrder: AGENT_FIELDS,
-      outputFields: ["agentId", "status", "currentModeId", "cwd"],
+      outputFields: ["agentId", "status", "detached", "subscribed", "currentModeId", "cwd"],
     },
   },
   send_agent_prompt: {
     label: "Send message",
+    completedLabel: "Sent message",
     context: field("prompt"),
     detail: {
       promptField: "prompt",
       inputOrder: AGENT_FIELDS,
-      outputFields: ["status", "lastMessage", "permission"],
+      outputFields: ["status", "subscribed", "lastMessage", "permission"],
     },
+  },
+  subscribe_agent: {
+    label: "Subscribe to agent",
+    completedLabel: "Subscribed to agent",
+    context: targetAgent(),
+    detail: { inputOrder: ["agentId", "serverId"] },
+  },
+  unsubscribe_agent: {
+    label: "Unsubscribe from agent",
+    completedLabel: "Unsubscribed from agent",
+    context: targetAgent(),
+    detail: { inputOrder: ["agentId", "serverId"] },
+  },
+  list_agent_subscriptions: {
+    label: "List agent subscriptions",
+    completedLabel: "Listed agent subscriptions",
   },
   get_agent_status: {
     label: "Check agent",
+    completedLabel: "Checked agent",
     context: targetAgent(),
     detail: { inputOrder: ["agentId"] },
   },
   get_agent_activity: {
     label: "Read agent activity",
+    completedLabel: "Read agent activity",
     context: targetAgent(),
     detail: { inputOrder: ["agentId", "limit"] },
   },
   list_agents: {
     label: "List agents",
-    detail: { inputOrder: ["cwd", "statuses", "sinceHours", "limit", "includeArchived"] },
+    completedLabel: "Listed agents",
+    context: field("query", "workspaceId", "cwd"),
+    detail: {
+      inputOrder: [
+        "query",
+        "workspaceId",
+        "cwd",
+        "statuses",
+        "labels",
+        "includeArchived",
+        "includeBackground",
+        "limit",
+        "serverId",
+      ],
+    },
   },
   update_agent: {
     label: "Update agent",
+    completedLabel: "Updated agent",
     context: fieldOrTargetAgent("name"),
     detail: { inputOrder: AGENT_FIELDS },
   },
   set_agent_mode: {
     label: "Set agent mode",
+    completedLabel: "Set agent mode",
     context: field("modeId"),
     detail: { inputOrder: ["agentId", "modeId"] },
   },
   cancel_agent: {
     label: "Cancel agent",
+    completedLabel: "Canceled agent",
     context: targetAgent(),
     detail: { inputOrder: ["agentId"] },
   },
   archive_agent: {
     label: "Archive agent",
+    completedLabel: "Archived agent",
     context: targetAgent(),
     detail: { inputOrder: ["agentId"] },
   },
-  kill_agent: { label: "Kill agent", context: targetAgent(), detail: { inputOrder: ["agentId"] } },
-  list_pending_permissions: { label: "List permissions" },
+  kill_agent: {
+    label: "Kill agent",
+    completedLabel: "Killed agent",
+    context: targetAgent(),
+    detail: { inputOrder: ["agentId"] },
+  },
+  list_pending_permissions: { label: "List permissions", completedLabel: "Listed permissions" },
   respond_to_permission: {
     label: "Respond to permission",
+    completedLabel: "Responded to permission",
     context: targetAgent(),
     detail: { inputOrder: ["agentId", "requestId", "response"] },
   },
@@ -192,32 +250,60 @@ export const PASEO_TOOL_CATALOG = {
   // Workspaces and scripts
   create_workspace: {
     label: "Create workspace",
+    completedLabel: "Created workspace",
     context: workspaceContext(),
     detail: { inputOrder: WORKSPACE_FIELDS, outputFields: ["workspaceId", "projectId"] },
   },
-  list_hosts: { label: "List hosts" },
-  list_workspaces: { label: "List workspaces" },
+  list_hosts: { label: "List hosts", completedLabel: "Listed hosts" },
+  list_workspaces: {
+    label: "List workspaces",
+    completedLabel: "Listed workspaces",
+    context: field("query", "projectId", "cwd"),
+    detail: {
+      inputOrder: ["query", "projectId", "cwd", "includeBackground", "limit", "serverId"],
+    },
+  },
+  inspect_workspace: {
+    label: "Inspect workspace",
+    completedLabel: "Inspected workspace",
+    context: field("workspaceId"),
+    detail: { inputOrder: ["workspaceId", "serverId"] },
+  },
   rename_workspace: {
     label: "Rename workspace",
+    completedLabel: "Renamed workspace",
     context: field("title"),
     detail: { inputOrder: ["title", "workspaceId"] },
   },
+  update_workspace: {
+    label: "Update workspace",
+    completedLabel: "Updated workspace",
+    context: field("title", "workspaceId"),
+    detail: { inputOrder: ["title", "workspaceId", "metadata"] },
+  },
   archive_workspace: {
     label: "Archive workspace",
+    completedLabel: "Archived workspace",
     context: field("workspaceId"),
     detail: {
       inputOrder: ["workspaceId"],
       outputFields: ["workspaceId", "archivedAgentIds", "removedDirectory"],
     },
   },
-  list_workspace_scripts: { label: "List scripts", detail: { inputOrder: ["workspaceId"] } },
+  list_workspace_scripts: {
+    label: "List scripts",
+    completedLabel: "Listed scripts",
+    detail: { inputOrder: ["workspaceId"] },
+  },
   start_workspace_script: {
     label: "Start script",
+    completedLabel: "Started script",
     context: field("scriptName"),
     detail: { inputOrder: ["workspaceId", "scriptName"] },
   },
   stop_workspace_script: {
     label: "Stop script",
+    completedLabel: "Stopped script",
     context: field("scriptName"),
     detail: { inputOrder: ["workspaceId", "scriptName"] },
   },
@@ -225,29 +311,53 @@ export const PASEO_TOOL_CATALOG = {
   // Terminals
   create_terminal: {
     label: "Create terminal",
+    completedLabel: "Created terminal",
     context: field("name", "command"),
     detail: { inputOrder: ["cwd", "workspaceId", "name", "command"] },
   },
-  list_terminals: { label: "List terminals", detail: { inputOrder: ["cwd", "all"] } },
+  list_terminals: {
+    label: "List terminals",
+    completedLabel: "Listed terminals",
+    detail: { inputOrder: ["cwd", "all"] },
+  },
   capture_terminal: {
     label: "Read terminal",
+    completedLabel: "Read terminal",
     context: field("terminalId"),
     detail: { inputOrder: ["terminalId", "lines"] },
   },
   send_terminal_keys: {
     label: "Send keys",
+    completedLabel: "Sent keys",
     context: field("keys"),
     detail: { inputOrder: ["terminalId", "keys", "literal"] },
   },
   kill_terminal: {
     label: "Kill terminal",
+    completedLabel: "Killed terminal",
     context: field("terminalId"),
     detail: { inputOrder: ["terminalId"] },
+  },
+
+  subscribe_change_request: {
+    label: "Watch change request",
+    completedLabel: "Watching change request",
+    context: field("url"),
+  },
+  unsubscribe_change_request: {
+    label: "Stop watching change request",
+    completedLabel: "Stopped watching change request",
+    context: field("url"),
+  },
+  change_request_update: {
+    label: "Change request update",
+    completedLabel: "Change request update",
   },
 
   // Schedules and heartbeats
   create_schedule: {
     label: "Create schedule",
+    completedLabel: "Created schedule",
     context: field("name", "cron"),
     detail: {
       promptField: "prompt",
@@ -257,6 +367,7 @@ export const PASEO_TOOL_CATALOG = {
   },
   create_heartbeat: {
     label: "Create heartbeat",
+    completedLabel: "Created heartbeat",
     context: field("name", "cron"),
     detail: {
       promptField: "prompt",
@@ -266,108 +377,146 @@ export const PASEO_TOOL_CATALOG = {
   },
   update_schedule: {
     label: "Update schedule",
+    completedLabel: "Updated schedule",
     context: field("name", "id"),
     detail: { promptField: "prompt", inputOrder: AUTOMATION_FIELDS },
   },
-  list_schedules: { label: "List schedules" },
+  list_schedules: { label: "List schedules", completedLabel: "Listed schedules" },
   inspect_schedule: {
     label: "Inspect schedule",
+    completedLabel: "Inspected schedule",
     context: field("id"),
     detail: { inputOrder: ["id"] },
   },
   schedule_logs: {
     label: "Read schedule logs",
+    completedLabel: "Read schedule logs",
     context: field("id"),
     detail: { inputOrder: ["id"] },
   },
   run_schedule_once: {
     label: "Run schedule",
+    completedLabel: "Ran schedule",
     context: field("id"),
     detail: { inputOrder: ["id"] },
   },
-  pause_schedule: { label: "Pause schedule", context: field("id"), detail: { inputOrder: ["id"] } },
+  pause_schedule: {
+    label: "Pause schedule",
+    completedLabel: "Paused schedule",
+    context: field("id"),
+    detail: { inputOrder: ["id"] },
+  },
   resume_schedule: {
     label: "Resume schedule",
+    completedLabel: "Resumed schedule",
     context: field("id"),
     detail: { inputOrder: ["id"] },
   },
   delete_schedule: {
     label: "Delete schedule",
+    completedLabel: "Deleted schedule",
     context: field("id"),
     detail: { inputOrder: ["id"] },
   },
   delete_heartbeat: {
     label: "Delete heartbeat",
+    completedLabel: "Deleted heartbeat",
     context: field("id"),
     detail: { inputOrder: ["id"] },
   },
 
   // Providers
-  list_providers: { label: "List providers" },
+  list_providers: { label: "List providers", completedLabel: "Listed providers" },
   list_models: {
     label: "List models",
+    completedLabel: "Listed models",
     context: field("provider"),
     detail: { inputOrder: ["provider"] },
   },
-  list_profiles: { label: "List profiles" },
+  list_profiles: { label: "List profiles", completedLabel: "Listed profiles" },
   inspect_provider: {
     label: "Inspect provider",
+    completedLabel: "Inspected provider",
     context: field("provider"),
     detail: { inputOrder: ["provider", "cwd", "settings"] },
   },
 
   // Foundation roles (GKG)
-  prepare_lead_handoff: { label: "Prepare lead handoff" },
-  transition_lead_handoff: { label: "Transition lead handoff" },
-  ask_attention_question: { label: "Ask attention question" },
-  signal_agent: { label: "Signal agent", context: targetAgent() },
-  resolve_agent_signal: { label: "Resolve agent signal", context: targetAgent() },
-  get_agent_checkpoint: { label: "Get agent checkpoint", context: targetAgent() },
-  read_project_notebook: { label: "Read project notebook" },
-  append_project_notebook_record: { label: "Append notebook record" },
+  prepare_lead_handoff: { label: "Prepare lead handoff", completedLabel: "Prepared lead handoff" },
+  transition_lead_handoff: {
+    label: "Transition lead handoff",
+    completedLabel: "Transitioned lead handoff",
+  },
+  ask_attention_question: {
+    label: "Ask attention question",
+    completedLabel: "Asked attention question",
+  },
+  signal_agent: { label: "Signal agent", completedLabel: "Signaled agent", context: targetAgent() },
+  resolve_agent_signal: {
+    label: "Resolve agent signal",
+    completedLabel: "Resolved agent signal",
+    context: targetAgent(),
+  },
+  get_agent_checkpoint: {
+    label: "Get agent checkpoint",
+    completedLabel: "Got agent checkpoint",
+    context: targetAgent(),
+  },
+  read_project_notebook: {
+    label: "Read project notebook",
+    completedLabel: "Read project notebook",
+  },
+  append_project_notebook_record: {
+    label: "Append notebook record",
+    completedLabel: "Appended notebook record",
+  },
 
   // Councils and rooms (GKG)
-  start_council: { label: "Start council" },
-  record_council_seat: { label: "Record council seat" },
-  create_room: { label: "Create room" },
-  post_room: { label: "Post to room" },
-  read_room: { label: "Read room" },
+  start_council: { label: "Start council", completedLabel: "Started council" },
+  record_council_seat: { label: "Record council seat", completedLabel: "Recorded council seat" },
+  create_room: { label: "Create room", completedLabel: "Created room" },
+  post_room: { label: "Post to room", completedLabel: "Posted to room" },
+  read_room: { label: "Read room", completedLabel: "Read room" },
 
   // Beads (GKG)
-  beads_status: { label: "Beads status" },
-  beads_prime: { label: "Prime Beads" },
-  beads_ready: { label: "List ready issues" },
-  beads_list: { label: "List issues" },
-  beads_get: { label: "Get issue" },
-  beads_create: { label: "Create issue" },
-  beads_claim: { label: "Claim issue" },
-  beads_update: { label: "Update issue" },
-  beads_close: { label: "Close issue" },
-  beads_add_dependency: { label: "Add issue dependency" },
+  beads_status: { label: "Beads status", completedLabel: "Beads status" },
+  beads_prime: { label: "Prime Beads", completedLabel: "Primed Beads" },
+  beads_ready: { label: "List ready issues", completedLabel: "Listed ready issues" },
+  beads_list: { label: "List issues", completedLabel: "Listed issues" },
+  beads_get: { label: "Get issue", completedLabel: "Got issue" },
+  beads_create: { label: "Create issue", completedLabel: "Created issue" },
+  beads_claim: { label: "Claim issue", completedLabel: "Claimed issue" },
+  beads_update: { label: "Update issue", completedLabel: "Updated issue" },
+  beads_close: { label: "Close issue", completedLabel: "Closed issue" },
+  beads_add_dependency: {
+    label: "Add issue dependency",
+    completedLabel: "Added issue dependency",
+  },
 
   // Browser
-  browser_list_tabs: browser("List browser tabs"),
-  browser_new_tab: browser("Open browser tab", field("url")),
-  browser_close_tab: browser("Close browser tab", field("browserId")),
-  browser_navigate: browser("Navigate", field("url")),
-  browser_back: browser("Go back"),
-  browser_forward: browser("Go forward"),
-  browser_reload: browser("Reload page"),
-  browser_snapshot: browser("Snapshot page"),
-  browser_screenshot: browser("Take screenshot"),
-  browser_click: browser("Click element", field("ref")),
-  browser_hover: browser("Hover element", field("ref")),
-  browser_drag: browser("Drag element", field("sourceRef")),
-  browser_fill: browser("Fill field", field("ref")),
-  browser_select: browser("Select option", field("value", "ref")),
-  browser_type: browser("Type text", field("text")),
-  browser_keypress: browser("Press key", field("key")),
-  browser_upload: browser("Upload files", field("filePaths")),
-  browser_wait: browser("Wait for page", field("text", "url")),
-  browser_scroll: browser("Scroll page"),
-  browser_resize: browser("Resize browser", viewportContext()),
-  browser_logs: browser("Read browser logs"),
-  browser_evaluate: browser("Run JavaScript", field("function")),
+  browser_list_hosts: browser("List browser hosts", "Listed browser hosts"),
+  browser_list_tabs: browser("List browser tabs", "Listed browser tabs"),
+  browser_new_tab: browser("Open browser tab", "Opened browser tab", field("url")),
+  browser_close_tab: browser("Close browser tab", "Closed browser tab", field("browserId")),
+  browser_navigate: browser("Navigate", "Navigated", field("url")),
+  browser_back: browser("Go back", "Went back"),
+  browser_forward: browser("Go forward", "Went forward"),
+  browser_reload: browser("Reload page", "Reloaded page"),
+  browser_snapshot: browser("Snapshot page", "Snapshotted page"),
+  browser_screenshot: browser("Take screenshot", "Took screenshot"),
+  browser_click: browser("Click element", "Clicked element", field("ref")),
+  browser_hover: browser("Hover element", "Hovered element", field("ref")),
+  browser_drag: browser("Drag element", "Dragged element", field("sourceRef")),
+  browser_fill: browser("Fill field", "Filled field", field("ref")),
+  browser_select: browser("Select option", "Selected option", field("value", "ref")),
+  browser_type: browser("Type text", "Typed text", field("text")),
+  browser_keypress: browser("Press key", "Pressed key", field("key")),
+  browser_upload: browser("Upload files", "Uploaded files", field("filePaths")),
+  browser_wait: browser("Wait for page", "Waited for page", field("text", "url")),
+  browser_scroll: browser("Scroll page", "Scrolled page"),
+  browser_resize: browser("Resize browser", "Resized browser", viewportContext()),
+  browser_logs: browser("Read browser logs", "Read browser logs"),
+  browser_evaluate: browser("Run JavaScript", "Ran JavaScript", field("function")),
 } satisfies Record<string, PaseoToolEntry>;
 
 export type PaseoToolName = keyof typeof PASEO_TOOL_CATALOG;
